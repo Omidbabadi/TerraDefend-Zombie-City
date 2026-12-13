@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Tactical Road Crosshair -->
+    <path
+        android:strokeColor="#F59E0B"
+        android:strokeWidth="4"
+        android:pathData="M24,54h60M54,24v60" />
+    <!-- Outer Territory Square -->
+    <path
+        android:fillColor="#2210B981"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="3.5"
+        android:pathData="M31,31h46v46h-46z" />
+    <!-- Central HQ Bunker -->
+    <path
+        android:fillColor="#0F172A"
+        android:strokeColor="#F59E0B"
+        android:strokeWidth="3.5"
+        android:pathData="M43,43h22v22h-22z" />
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M54,48a6,6 0 1,0 0,12a6,6 0 1,0 0,-12z" />
+</vector>

@@ -1,6 +1,7 @@
 package com.sectorzero.citydefense.data.repository
 
 import com.sectorzero.citydefense.data.local.OfflineSectorDataSource
+import com.sectorzero.citydefense.domain.model.CitySearchResult
 import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.CommanderWallet
 import com.sectorzero.citydefense.domain.repository.EconomyRepository
@@ -13,6 +14,10 @@ class MapSectorRepositoryImpl(
 
     override fun observeCachedCitySectors(): Flow<List<CitySector>> {
         return localDataSource.observeCachedSectors()
+    }
+
+    override suspend fun searchCityPlaces(query: String): List<CitySearchResult> {
+        return localDataSource.searchPlacesWithNominatim(query)
     }
 
     override suspend fun traceRealRoadsWithOsrm(

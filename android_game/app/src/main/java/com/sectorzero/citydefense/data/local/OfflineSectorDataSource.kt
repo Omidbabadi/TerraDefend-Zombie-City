@@ -3,7 +3,9 @@ package com.sectorzero.citydefense.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.sectorzero.citydefense.domain.model.CitySearchResult
 import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.CommanderWallet
 import com.sectorzero.citydefense.domain.model.GeoPoint
@@ -11,13 +13,13 @@ import com.sectorzero.citydefense.domain.model.RealRoadCorridor
 import com.sectorzero.citydefense.domain.model.defaultDefenseUpgrades
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -29,21 +31,32 @@ class OfflineSectorDataSource(private val context: Context) {
     private val gemsKey = intPreferencesKey("commander_gems")
     private val bestScoreKey = intPreferencesKey("commander_best_score")
     private val bestWaveKey = intPreferencesKey("commander_best_wave")
+    private val customSectorsKey = stringPreferencesKey("cached_custom_sectors_json")
 
-    private val cachedSectorsState = MutableStateFlow(buildPresetSatelliteCities())
+    private val presetSectors: List<CitySector> = buildPresetSatelliteCities()
 
-    fun observeCachedSectors(): Flow<List<CitySector>> = cachedSectorsState.asStateFlow()
+    fun observeCachedSectors(): Flow<List<CitySector>> {
+        return context.commanderDataStore.data.map { prefs ->
+            val rawJson = prefs[customSectorsKey]
+            val customList = if (rawJson.isNullOrBlank()) {
+                emptyList()
+            } else {
+                runCatching { decodeSectorsJson(rawJson) }.getOrDefault(emptyList())
+            }
+            val customIds = customList.map { it.id }.toSet()
+            customList + presetSectors.filterNot { it.id in customIds }
+        }
+    }
 
     suspend fun upsertCachedSector(sector: CitySector) {
-        val current = cachedSectorsState.value.toMutableList()
-        val idx = current.indexOfFirst { it.id == sector.id }
         val stamped = sector.copy(cachedTimestampMs = System.currentTimeMillis())
-        if (idx >= 0) {
-            current[idx] = stamped
-        } else {
-            current.add(0, stamped)
+        context.commanderDataStore.edit { prefs ->
+            val existing = prefs[customSectorsKey]?.let {
+                runCatching { decodeSectorsJson(it) }.getOrDefault(emptyList())
+            } ?: emptyList()
+            val merged = (listOf(stamped) + existing.filterNot { it.id == stamped.id }).take(12)
+            prefs[customSectorsKey] = encodeSectorsJson(merged)
         }
-        cachedSectorsState.value = current
     }
 
     fun observeWallet(): Flow<CommanderWallet> {
@@ -73,7 +86,53 @@ class OfflineSectorDataSource(private val context: Context) {
     }
 
     /**
+     * Searches real-world cities/locations via free OpenStreetMap Nominatim API.
+     */
+    suspend fun searchPlacesWithNominatim(query: String): List<CitySearchResult> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@withContext emptyList()
+            runCatching {
+                val encoded = URLEncoder.encode(trimmed, "UTF-8")
+                val urlStr =
+                    "https://nominatim.openstreetmap.org/search?format=jsonv2&q=$encoded&limit=6&addressdetails=1"
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "TerraDefendZombieCity/2.0 (Android)")
+                    setRequestProperty("Accept-Language", "en")
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(body)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                        val lng = obj.optString("lon").toDoubleOrNull() ?: continue
+                        val displayName = obj.optString("display_name", trimmed)
+                        val primary = obj.optString("name").ifBlank {
+                            displayName.substringBefore(",").trim().ifBlank { trimmed }
+                        }
+                        val region = displayName.substringAfter(",", "").trim()
+                            .ifBlank { "${"%.4f".format(lat)}, ${"%.4f".format(lng)}" }
+                        add(
+                            CitySearchResult(
+                                placeId = obj.optString("place_id", "osm_$i"),
+                                name = primary,
+                                region = region,
+                                lat = lat,
+                                lng = lng
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    /**
      * Queries the free OpenStreetMap OSRM router for real street geometry converging on the city HQ.
+     * Uses exact 1:1 ground-meter square bounds matching CitySector.geoToWorld().
      */
     suspend fun fetchOsrmCitySector(
         cityName: String,
@@ -81,15 +140,15 @@ class OfflineSectorDataSource(private val context: Context) {
         centerLat: Double,
         centerLng: Double
     ): CitySector = withContext(Dispatchers.IO) {
-        val halfSpanLat = 0.0052
+        val halfSpanLat = CitySector.DEFAULT_HALF_SPAN_LAT
         val cosLat = max(0.2, cos(Math.toRadians(centerLat)))
-        val halfSpanLng = (halfSpanLat / cosLat) * 1.35
+        val halfSpanLng = halfSpanLat / cosLat
 
         val origins = listOf(
-            Triple("road_nw", "NW Arterial Highway", Pair(centerLat + halfSpanLat, centerLng - halfSpanLng * 0.65)),
-            Triple("road_ne", "NE Arterial Highway", Pair(centerLat + halfSpanLat * 0.75, centerLng + halfSpanLng)),
-            Triple("road_se", "SE Arterial Highway", Pair(centerLat - halfSpanLat, centerLng + halfSpanLng * 0.60)),
-            Triple("road_sw", "SW Arterial Highway", Pair(centerLat - halfSpanLat * 0.75, centerLng - halfSpanLng))
+            Triple("road_nw", "NW Arterial Route", Pair(centerLat + halfSpanLat * 0.90, centerLng - halfSpanLng * 0.72)),
+            Triple("road_ne", "NE Arterial Route", Pair(centerLat + halfSpanLat * 0.72, centerLng + halfSpanLng * 0.90)),
+            Triple("road_se", "SE Arterial Route", Pair(centerLat - halfSpanLat * 0.90, centerLng + halfSpanLng * 0.72)),
+            Triple("road_sw", "SW Arterial Route", Pair(centerLat - halfSpanLat * 0.72, centerLng - halfSpanLng * 0.90))
         )
 
         val tracedRoads = origins.map { (id, label, origin) ->
@@ -97,9 +156,10 @@ class OfflineSectorDataSource(private val context: Context) {
                 val urlStr =
                     "https://router.project-osrm.org/route/v1/driving/${origin.second},${origin.first};$centerLng,$centerLat?overview=full&geometries=geojson"
                 val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3500
-                    readTimeout = 3500
+                    connectTimeout = 4000
+                    readTimeout = 4000
                     requestMethod = "GET"
+                    setRequestProperty("User-Agent", "TerraDefendZombieCity/2.0 (Android)")
                 }
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(body)
@@ -120,19 +180,20 @@ class OfflineSectorDataSource(private val context: Context) {
                     Pair(centerLat, centerLng)
                 )
             }
-            projectGpsPolylineToCorridor(id, label, coords, centerLat, centerLng)
+            projectGpsPolylineToCorridor(id, label, coords, centerLat, centerLng, halfSpanLat)
         }
 
         CitySector(
-            id = "city_${cityName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}",
-            name = "$cityName (Full Satellite Map)",
+            id = "city_${cityName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}_${(centerLat * 100).toInt()}",
+            name = "$cityName (Satellite Grid)",
             city = countryOrRegion,
             centerLat = centerLat,
             centerLng = centerLng,
-            zoom = 15.0,
+            zoom = 15.2,
+            halfSpanLat = halfSpanLat,
             cachedTimestampMs = System.currentTimeMillis(),
             tilePackageSizeKb = 5240,
-            threatRating = "SATELLITE CITY MAP · REAL OSRM ROAD NETWORK",
+            threatRating = "REAL OSRM ROAD NETWORK",
             roads = tracedRoads
         )
     }
@@ -142,18 +203,18 @@ class OfflineSectorDataSource(private val context: Context) {
         name: String,
         gpsPoints: List<Pair<Double, Double>>,
         centerLat: Double,
-        centerLng: Double
+        centerLng: Double,
+        halfSpanLat: Double = CitySector.DEFAULT_HALF_SPAN_LAT
     ): RealRoadCorridor {
-        val halfSpanLat = 0.0052
         val cosLat = max(0.2, cos(Math.toRadians(centerLat)))
-        val halfSpanLng = (halfSpanLat / cosLat) * 1.45
+        val halfSpanLng = halfSpanLat / cosLat
         val waypoints = mutableListOf<GeoPoint>()
 
         for ((lat, lng) in gpsPoints) {
             val nx = (0.5 + (lng - centerLng) / (2.0 * halfSpanLng)).coerceIn(0.03, 0.97).toFloat()
             val ny = (0.5 - (lat - centerLat) / (2.0 * halfSpanLat)).coerceIn(0.03, 0.97).toFloat()
             val prev = waypoints.lastOrNull()
-            if (prev == null || hypot(nx - prev.x, ny - prev.y) >= 0.018f) {
+            if (prev == null || hypot(nx - prev.x, ny - prev.y) >= 0.016f) {
                 waypoints.add(GeoPoint(nx, ny, lat, lng))
             }
         }
@@ -166,25 +227,176 @@ class OfflineSectorDataSource(private val context: Context) {
         return RealRoadCorridor(id = id, name = name, widthPx = 24f, waypoints = waypoints)
     }
 
+    private fun encodeSectorsJson(sectors: List<CitySector>): String {
+        val arr = JSONArray()
+        for (s in sectors) {
+            val obj = JSONObject()
+            obj.put("id", s.id)
+            obj.put("name", s.name)
+            obj.put("city", s.city)
+            obj.put("centerLat", s.centerLat)
+            obj.put("centerLng", s.centerLng)
+            obj.put("zoom", s.zoom)
+            obj.put("halfSpanLat", s.halfSpanLat)
+            obj.put("cachedTimestampMs", s.cachedTimestampMs ?: 0L)
+            obj.put("tilePackageSizeKb", s.tilePackageSizeKb)
+            obj.put("threatRating", s.threatRating)
+            val roadsArr = JSONArray()
+            for (r in s.roads) {
+                val rObj = JSONObject()
+                rObj.put("id", r.id)
+                rObj.put("name", r.name)
+                rObj.put("widthPx", r.widthPx.toDouble())
+                val wpArr = JSONArray()
+                for (wp in r.waypoints) {
+                    val wpObj = JSONObject()
+                    wpObj.put("x", wp.x.toDouble())
+                    wpObj.put("y", wp.y.toDouble())
+                    wp.latitude?.let { wpObj.put("lat", it) }
+                    wp.longitude?.let { wpObj.put("lng", it) }
+                    wpArr.put(wpObj)
+                }
+                rObj.put("waypoints", wpArr)
+                roadsArr.put(rObj)
+            }
+            obj.put("roads", roadsArr)
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun decodeSectorsJson(raw: String): List<CitySector> {
+        val arr = JSONArray(raw)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val roadsArr = obj.optJSONArray("roads") ?: JSONArray()
+                val roads = buildList {
+                    for (rIdx in 0 until roadsArr.length()) {
+                        val rObj = roadsArr.getJSONObject(rIdx)
+                        val wpArr = rObj.optJSONArray("waypoints") ?: JSONArray()
+                        val wps = buildList {
+                            for (wIdx in 0 until wpArr.length()) {
+                                val wObj = wpArr.getJSONObject(wIdx)
+                                add(
+                                    GeoPoint(
+                                        x = wObj.getDouble("x").toFloat(),
+                                        y = wObj.getDouble("y").toFloat(),
+                                        latitude = if (wObj.has("lat")) wObj.getDouble("lat") else null,
+                                        longitude = if (wObj.has("lng")) wObj.getDouble("lng") else null
+                                    )
+                                )
+                            }
+                        }
+                        add(
+                            RealRoadCorridor(
+                                id = rObj.getString("id"),
+                                name = rObj.getString("name"),
+                                widthPx = rObj.optDouble("widthPx", 24.0).toFloat(),
+                                waypoints = wps
+                            )
+                        )
+                    }
+                }
+                add(
+                    CitySector(
+                        id = obj.getString("id"),
+                        name = obj.getString("name"),
+                        city = obj.getString("city"),
+                        centerLat = obj.getDouble("centerLat"),
+                        centerLng = obj.getDouble("centerLng"),
+                        zoom = obj.optDouble("zoom", 15.2),
+                        halfSpanLat = obj.optDouble("halfSpanLat", CitySector.DEFAULT_HALF_SPAN_LAT),
+                        cachedTimestampMs = obj.optLong("cachedTimestampMs", 0L).takeIf { it > 0L },
+                        tilePackageSizeKb = obj.optInt("tilePackageSizeKb", 5240),
+                        threatRating = obj.optString("threatRating", "CACHED SECTOR"),
+                        roads = roads
+                    )
+                )
+            }
+        }
+    }
+
     private fun buildPresetSatelliteCities(): List<CitySector> {
         return listOf(
             CitySector(
+                id = "tehran_azadi",
+                name = "Tehran Central (Azadi & Valiasr)",
+                city = "Tehran, Iran",
+                centerLat = 35.6997,
+                centerLng = 51.3380,
+                zoom = 15.2,
+                cachedTimestampMs = 1730980000000L,
+                tilePackageSizeKb = 4680,
+                threatRating = "STARTER CAMPAIGN · 4 ARTERIAL CORRIDORS",
+                roads = listOf(
+                    projectGpsPolylineToCorridor(
+                        "tehran_nw",
+                        "Jinnah Expy North",
+                        listOf(
+                            35.7052 to 51.3315,
+                            35.7034 to 51.3342,
+                            35.7016 to 51.3364,
+                            35.6997 to 51.3380
+                        ),
+                        35.6997,
+                        51.3380
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "tehran_ne",
+                        "Azadi St East",
+                        listOf(
+                            35.7024 to 51.3452,
+                            35.7013 to 51.3426,
+                            35.7004 to 51.3401,
+                            35.6997 to 51.3380
+                        ),
+                        35.6997,
+                        51.3380
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "tehran_se",
+                        "Saeedi Expy South",
+                        listOf(
+                            35.6942 to 51.3428,
+                            35.6962 to 51.3408,
+                            35.6980 to 51.3392,
+                            35.6997 to 51.3380
+                        ),
+                        35.6997,
+                        51.3380
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "tehran_sw",
+                        "Makhsous Karaj Hwy",
+                        listOf(
+                            35.6966 to 51.3304,
+                            35.6978 to 51.3332,
+                            35.6989 to 51.3358,
+                            35.6997 to 51.3380
+                        ),
+                        35.6997,
+                        51.3380
+                    )
+                )
+            ),
+            CitySector(
                 id = "manhattan_midtown",
-                name = "New York City (Full Satellite Map)",
+                name = "New York City (Midtown Grid)",
                 city = "New York, USA",
                 centerLat = 40.7580,
                 centerLng = -73.9855,
-                zoom = 15.0,
+                zoom = 15.2,
                 cachedTimestampMs = 1730980000000L,
                 tilePackageSizeKb = 4280,
-                threatRating = "SATELLITE CITY MAP · REAL NYC ROAD NETWORK",
+                threatRating = "STARTER CAMPAIGN · REAL NYC ARTERIALS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
                         "broadway_nw",
                         "Broadway & West Side Hwy",
                         listOf(
-                            40.7620 to -73.9932,
-                            40.7608 to -73.9902,
+                            40.7634 to -73.9928,
+                            40.7614 to -73.9898,
                             40.7598 to -73.9875,
                             40.7589 to -73.9855,
                             40.7580 to -73.9855
@@ -196,9 +408,9 @@ class OfflineSectorDataSource(private val context: Context) {
                         "fdr_ne",
                         "FDR Drive & Lexington Ave",
                         listOf(
-                            40.7620 to -73.9775,
-                            40.7605 to -73.9802,
-                            40.7592 to -73.9825,
+                            40.7632 to -73.9780,
+                            40.7610 to -73.9806,
+                            40.7592 to -73.9828,
                             40.7584 to -73.9842,
                             40.7580 to -73.9855
                         ),
@@ -209,9 +421,9 @@ class OfflineSectorDataSource(private val context: Context) {
                         "queens_se",
                         "3rd Ave & E 34th St",
                         listOf(
-                            40.7540 to -73.9775,
-                            40.7556 to -73.9802,
-                            40.7574 to -73.9818,
+                            40.7528 to -73.9782,
+                            40.7550 to -73.9806,
+                            40.7570 to -73.9822,
                             40.7578 to -73.9838,
                             40.7580 to -73.9855
                         ),
@@ -222,8 +434,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         "lincoln_sw",
                         "9th Ave & W 34th St",
                         listOf(
-                            40.7540 to -73.9932,
-                            40.7554 to -73.9904,
+                            40.7528 to -73.9928,
+                            40.7548 to -73.9900,
                             40.7566 to -73.9882,
                             40.7574 to -73.9866,
                             40.7580 to -73.9855
@@ -235,21 +447,21 @@ class OfflineSectorDataSource(private val context: Context) {
             ),
             CitySector(
                 id = "shibuya_crossing",
-                name = "Tokyo Metropolis (Full Satellite Map)",
+                name = "Tokyo Metropolis (Shibuya)",
                 city = "Tokyo, Japan",
                 centerLat = 35.6595,
                 centerLng = 139.7004,
-                zoom = 15.0,
+                zoom = 15.2,
                 cachedTimestampMs = 1730980000000L,
                 tilePackageSizeKb = 5120,
-                threatRating = "SATELLITE CITY MAP · REAL TOKYO ARTERIAL ROADS",
+                threatRating = "STARTER CAMPAIGN · REAL TOKYO ROADS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
                         "dogenzaka",
                         "Dogenzaka Real Corridor",
                         listOf(
-                            35.6582 to 139.6952,
-                            35.6587 to 139.6972,
+                            35.6578 to 139.6938,
+                            35.6585 to 139.6966,
                             35.6591 to 139.6989,
                             35.6595 to 139.7004
                         ),
@@ -260,8 +472,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         "koen_dori",
                         "Koen-Dori & Jinnan Street",
                         listOf(
-                            35.6638 to 139.6992,
-                            35.6622 to 139.6998,
+                            35.6650 to 139.6988,
+                            35.6626 to 139.6996,
                             35.6608 to 139.7001,
                             35.6595 to 139.7004
                         ),
@@ -272,8 +484,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         "meiji_dori",
                         "Meiji-Dori & Miyamasuzaka",
                         listOf(
-                            35.6612 to 139.7058,
-                            35.6604 to 139.7038,
+                            35.6618 to 139.7072,
+                            35.6606 to 139.7042,
                             35.6599 to 139.7019,
                             35.6595 to 139.7004
                         ),
@@ -284,8 +496,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         "route_246",
                         "Route 246 Aoyama-Dori",
                         listOf(
-                            35.6552 to 139.7026,
-                            35.6568 to 139.7016,
+                            35.6540 to 139.7032,
+                            35.6562 to 139.7019,
                             35.6582 to 139.7009,
                             35.6595 to 139.7004
                         ),
@@ -296,21 +508,21 @@ class OfflineSectorDataSource(private val context: Context) {
             ),
             CitySector(
                 id = "london_soho",
-                name = "London City (Full Satellite Map)",
+                name = "London City (West End)",
                 city = "London, UK",
                 centerLat = 51.5101,
                 centerLng = -0.1340,
-                zoom = 15.0,
+                zoom = 15.2,
                 cachedTimestampMs = null,
                 tilePackageSizeKb = 3890,
-                threatRating = "SATELLITE CITY MAP · REAL LONDON ROAD NETWORK",
+                threatRating = "STARTER CAMPAIGN · REAL LONDON ROADS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
                         "regent_st",
                         "Regent Street Quadrant",
                         listOf(
-                            51.5142 to -0.1388,
-                            51.5126 to -0.1372,
+                            51.5152 to -0.1412,
+                            51.5130 to -0.1380,
                             51.5112 to -0.1355,
                             51.5101 to -0.1340
                         ),
@@ -321,8 +533,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         "shaftesbury",
                         "Shaftesbury Ave",
                         listOf(
-                            51.5124 to -0.1278,
-                            51.5116 to -0.1301,
+                            51.5132 to -0.1258,
+                            51.5118 to -0.1296,
                             51.5108 to -0.1322,
                             51.5101 to -0.1340
                         ),
@@ -333,8 +545,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         "piccadilly",
                         "Piccadilly Thoroughfare",
                         listOf(
-                            51.5076 to -0.1405,
-                            51.5085 to -0.1382,
+                            51.5064 to -0.1426,
+                            51.5080 to -0.1390,
                             51.5093 to -0.1360,
                             51.5101 to -0.1340
                         ),
@@ -345,8 +557,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         "haymarket",
                         "Haymarket & Coventry St",
                         listOf(
-                            51.5062 to -0.1315,
-                            51.5078 to -0.1321,
+                            51.5048 to -0.1306,
+                            51.5072 to -0.1318,
                             51.5094 to -0.1327,
                             51.5101 to -0.1340
                         ),

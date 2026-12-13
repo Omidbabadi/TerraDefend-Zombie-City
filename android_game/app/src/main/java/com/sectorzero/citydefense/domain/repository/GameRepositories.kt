@@ -1,11 +1,13 @@
 package com.sectorzero.citydefense.domain.repository
 
+import com.sectorzero.citydefense.domain.model.CitySearchResult
 import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.CommanderWallet
 import kotlinx.coroutines.flow.Flow
 
 interface MapSectorRepository {
     fun observeCachedCitySectors(): Flow<List<CitySector>>
+    suspend fun searchCityPlaces(query: String): List<CitySearchResult>
     suspend fun traceRealRoadsWithOsrm(
         cityName: String,
         countryOrRegion: String,

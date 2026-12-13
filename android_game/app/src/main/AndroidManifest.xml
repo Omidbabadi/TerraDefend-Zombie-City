@@ -12,7 +12,9 @@
         android:allowBackup="true"
         android:appCategory="game"
         android:hardwareAccelerated="true"
-        android:label="Sector Zero: City Map Defense"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 
