@@ -1313,7 +1313,7 @@ class AndroidGameViewModel(
                 container.soundEngine.play(SfxCue.ALERT_WARN, 0.45f)
                 return false
             }
-            val blastNormRadius = bp.splashRadiusNorm.takeIf { it > 0f } ?: (bp.baseRangePx / 1000f)
+            val blastNormRadius = bp.splashRadiusNorm.takeIf { it > 0f } ?: bp.rangeNorm()
             val dmgBoost = damageMultiplier(state.wallet, state.districts)
             val salvageBoost = salvageMultiplier(state.wallet, state.districts)
             var kills = 0
@@ -2195,7 +2195,7 @@ class AndroidGameViewModel(
 
             // C4 Road Minefield ambush detonation!
             if (b.blueprint == DeployableBlueprint.ROAD_MINEFIELD) {
-                val triggered = zombiesMutable.any { z -> hypot(z.normX - b.normX, z.normY - b.normY) <= 0.036f }
+                val triggered = zombiesMutable.any { z -> hypot(z.normX - b.normX, z.normY - b.normY) <= 0.015f }
                 if (triggered) {
                     val blastR = b.blueprint.splashRadiusNorm
                     val dealt = b.blueprint.baseDamage * (1f + (b.level - 1) * 0.25f) * dmgMult
@@ -2236,7 +2236,7 @@ class AndroidGameViewModel(
             if (b.blueprint.fireRatePerSec <= 0f) continue
 
             val cd = max(0f, b.cooldown - dt)
-            val rangeNorm = b.blueprint.baseRangePx / 1000f
+            val rangeNorm = b.blueprint.rangeNorm()
             val targetIdx = zombiesMutable.indexOfFirst { z ->
                 hypot(z.normX - b.normX, z.normY - b.normY) <= rangeNorm
             }
@@ -2312,7 +2312,7 @@ class AndroidGameViewModel(
         // 3. Primary HQ Auto-Cannon
         hqCannonCooldownSec = max(0f, hqCannonCooldownSec - dt)
         var hqAngle = state.primaryHqCannonAngleRad
-        val hqTargetIdx = zombiesMutable.indexOfFirst { z -> hypot(z.normX - 0.5f, z.normY - 0.5f) <= 0.18f }
+        val hqTargetIdx = zombiesMutable.indexOfFirst { z -> hypot(z.normX - 0.5f, z.normY - 0.5f) <= 0.042f }
         if (hqTargetIdx >= 0) {
             val z = zombiesMutable[hqTargetIdx]
             hqAngle = atan2(z.normY - 0.5f, z.normX - 0.5f)
@@ -2348,7 +2348,7 @@ class AndroidGameViewModel(
             var curMaxHp = u.maxHp
 
             var cd = max(0f, u.cooldown - dt)
-            val unitRangeNorm = u.rangePx / 1000f
+            val unitRangeNorm = u.rangeNorm()
 
             // Acquire target: honor explicit FOCUS_TARGET first, else nearest zombie/hive in weapon range
             var zIdx = -1
@@ -2424,8 +2424,8 @@ class AndroidGameViewModel(
                     heading = atan2(target.normY - ny, target.normX - nx)
                     newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, target.normX, target.normY, durationSec = 0.14f, style = style))
                     val unitSplash = when (u.unitType) {
-                        TrainableUnitType.FLAME_SQUAD -> 0.052f
-                        TrainableUnitType.HEAVY_SIEGE_TANK -> 0.032f
+                        TrainableUnitType.FLAME_SQUAD -> 0.018f
+                        TrainableUnitType.HEAVY_SIEGE_TANK -> 0.012f
                         else -> 0f
                     }
                     if (unitSplash > 0f) {
@@ -2496,7 +2496,7 @@ class AndroidGameViewModel(
             // Priority 1: Blocking Road Barricade or Armored Road Checkpoint
             val barIdx = buildingsMutable.indexOfFirst { b ->
                 b.hp > 0f && (b.blueprint == DeployableBlueprint.ROAD_BARRICADE || b.blueprint == DeployableBlueprint.ROAD_CHECKPOINT) &&
-                    hypot(b.normX - z.normX, b.normY - z.normY) <= 0.036f
+                    hypot(b.normX - z.normX, b.normY - z.normY) <= 0.014f
             }
             if (barIdx >= 0) {
                 if (atkCd <= 0f) {
@@ -2515,7 +2515,7 @@ class AndroidGameViewModel(
 
             // Priority 2: Blocking Friendly Squad / Humvee / Tank
             val uIdx = unitsMutable.indexOfFirst { u ->
-                u.hp > 0f && hypot(u.normX - z.normX, u.normY - z.normY) <= 0.044f
+                u.hp > 0f && hypot(u.normX - z.normX, u.normY - z.normY) <= 0.016f
             }
             if (uIdx >= 0) {
                 if (atkCd <= 0f) {
@@ -2532,14 +2532,14 @@ class AndroidGameViewModel(
 
             // Priority 3: Spitter Ranged Acid
             if (z.archetype == ZombieArchetype.SPITTER && atkCd <= 0f) {
-                val rangedUnitIdx = unitsMutable.indexOfFirst { u -> u.hp > 0f && hypot(u.normX - z.normX, u.normY - z.normY) <= 0.115f }
+                val rangedUnitIdx = unitsMutable.indexOfFirst { u -> u.hp > 0f && hypot(u.normX - z.normX, u.normY - z.normY) <= 0.030f }
                 if (rangedUnitIdx >= 0) {
                     val u = unitsMutable[rangedUnitIdx]
                     unitsMutable[rangedUnitIdx] = u.copy(hp = u.hp - z.damage * 0.55f)
                     newProjectiles.add(VisualProjectile(nextEntityId++, z.normX, z.normY, u.normX, u.normY, durationSec = 0.22f, style = ProjectileStyle.ZOMBIE_ACID))
                     atkCd = 1.65f
                 } else {
-                    val rangedBldIdx = buildingsMutable.indexOfFirst { b -> b.hp > 0f && hypot(b.normX - z.normX, b.normY - z.normY) <= 0.11f }
+                    val rangedBldIdx = buildingsMutable.indexOfFirst { b -> b.hp > 0f && hypot(b.normX - z.normX, b.normY - z.normY) <= 0.028f }
                     if (rangedBldIdx >= 0) {
                         val b = buildingsMutable[rangedBldIdx]
                         buildingsMutable[rangedBldIdx] = b.copy(hp = b.hp - z.damage * 0.55f)
@@ -2551,7 +2551,7 @@ class AndroidGameViewModel(
 
             // Priority 4: Adjacent Off-Road Structure
             val nearBldIdx = buildingsMutable.indexOfFirst { b ->
-                b.hp > 0f && !b.blueprint.requiresRoadPlacement && hypot(b.normX - z.normX, b.normY - z.normY) <= 0.046f
+                b.hp > 0f && !b.blueprint.requiresRoadPlacement && hypot(b.normX - z.normX, b.normY - z.normY) <= 0.015f
             }
             if (nearBldIdx >= 0) {
                 if (atkCd <= 0f) {
@@ -2580,7 +2580,7 @@ class AndroidGameViewModel(
             val reached = dist <= 0.010f
             val nextSpIdx = if (reached && wp != null) z.streetPathIndex + 1 else z.streetPathIndex
 
-            if (hypot(nx - 0.5f, ny - 0.5f) <= 0.032f) {
+            if (hypot(nx - 0.5f, ny - 0.5f) <= 0.014f) {
                 baseHp = max(0f, baseHp - z.damage)
                 nextShake = max(nextShake, 0.55f)
                 newExplosions.add(VisualExplosion(nextEntityId++, 0.5f, 0.5f, 0.045f, colorArgb = 0xFFEF4444L))

@@ -147,7 +147,19 @@ class StreetGraphAndEventsTest {
         assertEquals(0.50f, checkpointOnRoad.snappedX ?: -1f, 0.005f)
         assertTrue(checkpointOnRoad.snappedAngleRad != null)
 
-        // Compact whole-city spacing allows side-by-side turrets (0.020 apart) while blocking true overlap (0.008)
+        // Roadside block (0.005 away from road centerline) is ALLOWED while directly on road (0.001) is FORBIDDEN
+        val roadsideBlock = roadPathfinder.validateOffRoadBuildingPlacement(
+            normX = 0.495f,
+            normY = 0.30f,
+            blueprint = DeployableBlueprint.ROTARY_TURRET,
+            sector = gridSector,
+            buildings = emptyList(),
+            units = emptyList(),
+            maxBuildingSlots = 8
+        )
+        assertTrue("Expected roadside off-road lot to be buildable: ${roadsideBlock.reason}", roadsideBlock.valid)
+
+        // Compact whole-city spacing allows side-by-side turrets (0.006 apart) while blocking true overlap (0.0025)
         val existingTurret = DefenseBuilding(
             id = 55L,
             blueprint = DeployableBlueprint.ROTARY_TURRET,
@@ -156,7 +168,7 @@ class StreetGraphAndEventsTest {
             buildProgress = 1f
         )
         val sideBySide = roadPathfinder.validateOffRoadBuildingPlacement(
-            normX = 0.44f,
+            normX = 0.426f,
             normY = 0.30f,
             blueprint = DeployableBlueprint.ROTARY_TURRET,
             sector = gridSector,
@@ -167,7 +179,7 @@ class StreetGraphAndEventsTest {
         assertTrue("Expected compact side-by-side placement to succeed: ${sideBySide.reason}", sideBySide.valid)
 
         val overlapped = roadPathfinder.validateOffRoadBuildingPlacement(
-            normX = 0.428f,
+            normX = 0.4225f,
             normY = 0.30f,
             blueprint = DeployableBlueprint.ROTARY_TURRET,
             sector = gridSector,
@@ -176,6 +188,10 @@ class StreetGraphAndEventsTest {
             maxBuildingSlots = 8
         )
         assertFalse(overlapped.valid)
+
+        // Tower range is calibrated to whole-city street scale (not 2.5km old neighborhood scale)
+        assertTrue(DeployableBlueprint.ROTARY_TURRET.rangeNorm() in 0.020f..0.040f)
+        assertTrue(DeployableBlueprint.RAIL_SNIPER_TOWER.rangeNorm() > DeployableBlueprint.ROTARY_TURRET.rangeNorm())
     }
 
     @Test

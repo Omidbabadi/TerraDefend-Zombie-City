@@ -335,7 +335,7 @@ fun TacticalBattleCanvas(
             }
 
             if (isSelected && b.blueprint.baseRangePx > 0f) {
-                val rangePx = bounds.worldDistanceToPx(b.blueprint.baseRangePx / 1000f)
+                val rangePx = bounds.worldDistanceToPx(b.blueprint.rangeNorm())
                 drawCircle(color = Color(0x1E38BDF8), radius = rangePx, center = Offset(bx, by))
                 drawCircle(color = Color(0xAA38BDF8), radius = rangePx, center = Offset(bx, by), style = Stroke(width = 1.8f))
             }
@@ -497,7 +497,7 @@ fun TacticalBattleCanvas(
             val (gx, gy) = bounds.worldToScreen(dragPreview.normX, dragPreview.normY)
             val rangeNorm = when {
                 dragPreview.blueprint == DeployableBlueprint.ORBITAL_AIRSTRIKE -> dragPreview.blueprint.splashRadiusNorm
-                dragPreview.blueprint.baseRangePx > 0f -> dragPreview.blueprint.baseRangePx / 1000f
+                dragPreview.blueprint.baseRangePx > 0f -> dragPreview.blueprint.rangeNorm()
                 else -> 0f
             }
             val rangePx = if (rangeNorm > 0f) bounds.worldDistanceToPx(rangeNorm) else 0f

@@ -484,7 +484,7 @@ class RoadNetworkPathfinder {
         val targetY: Float
 
         if (blueprint.requiresRoadPlacement) {
-            if (sector.roads.isEmpty() || nearestRoad.distance > 0.032f) {
+            if (sector.roads.isEmpty() || nearestRoad.distance > 0.020f) {
                 return PlacementCheckResult(
                     valid = false,
                     reason = "ROAD BLOCKAGES MUST BE PLACED DIRECTLY ON A ROAD"
@@ -493,7 +493,7 @@ class RoadNetworkPathfinder {
             targetX = nearestRoad.x
             targetY = nearestRoad.y
         } else {
-            if (nearestRoad.distance < 0.010f) {
+            if (nearestRoad.distance < 0.0024f) {
                 return PlacementCheckResult(
                     valid = false,
                     reason = "ROAD FORBIDDEN: ONLY BLOCKAGES ALLOWED ON ROADS"
@@ -503,16 +503,16 @@ class RoadNetworkPathfinder {
             targetY = normY
         }
 
-        if (hypot(targetX - 0.5f, targetY - 0.5f) < 0.018f) {
+        if (hypot(targetX - 0.5f, targetY - 0.5f) < 0.0055f) {
             return PlacementCheckResult(false, "BLOCKED: PRIMARY HQ BUNKER")
         }
 
         for (existing in buildings) {
             val minSpacing = when {
                 blueprint == DeployableBlueprint.FORWARD_HQ_BASE &&
-                    existing.blueprint == DeployableBlueprint.FORWARD_HQ_BASE -> 0.085f
-                blueprint.requiresRoadPlacement && existing.blueprint.requiresRoadPlacement -> 0.014f
-                else -> 0.015f
+                    existing.blueprint == DeployableBlueprint.FORWARD_HQ_BASE -> 0.045f
+                blueprint.requiresRoadPlacement && existing.blueprint.requiresRoadPlacement -> 0.0045f
+                else -> 0.0045f
             }
             if (hypot(targetX - existing.normX, targetY - existing.normY) < minSpacing) {
                 return PlacementCheckResult(false, "BLOCKED: TOO CLOSE TO BUILDING")

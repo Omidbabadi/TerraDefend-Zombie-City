@@ -115,7 +115,7 @@ enum class DeployableBlueprint(
         baseRangePx = 0f,
         baseDamage = 240f,
         fireRatePerSec = 0f,
-        splashRadiusNorm = 0.080f,
+        splashRadiusNorm = 0.024f,
         requiresRoadPlacement = true,
         roleSummary = "ON ROADS ONLY · Explosive ambush trap"
     ),
@@ -163,7 +163,7 @@ enum class DeployableBlueprint(
         baseRangePx = 125f,
         baseDamage = 12f,
         fireRatePerSec = 1.15f,
-        splashRadiusNorm = 0.048f,
+        splashRadiusNorm = 0.016f,
         roleSummary = "Off-Road · AoE Slow & Shock (-3 PWR)"
     ),
     MORTAR_BATTERY(
@@ -176,7 +176,7 @@ enum class DeployableBlueprint(
         baseRangePx = 225f,
         baseDamage = 58f,
         fireRatePerSec = 0.55f,
-        splashRadiusNorm = 0.070f,
+        splashRadiusNorm = 0.020f,
         roleSummary = "Off-Road · Heavy AoE Artillery (-4 PWR)"
     ),
     HEAVY_FORTRESS(
@@ -273,9 +273,16 @@ enum class DeployableBlueprint(
         baseRangePx = 145f,
         baseDamage = 290f,
         fireRatePerSec = 1f,
-        splashRadiusNorm = 0.145f,
+        splashRadiusNorm = 0.045f,
         roleSummary = "Instant Napalm Bombardment (200S 30F)"
-    )
+    );
+
+    fun rangeNorm(): Float = baseRangePx / WORLD_RANGE_DIVISOR
+
+    companion object {
+        // Calibrated for ~18 km whole-city normalized coordinates so turret & unit ranges match street-block scale
+        const val WORLD_RANGE_DIVISOR = 4500f
+    }
 }
 
 enum class ZombieArchetype {
@@ -423,6 +430,8 @@ data class MilitaryUnit(
         }
 
     fun effectiveDamage(): Float = damage * (1f + veteranRank * 0.15f)
+
+    fun rangeNorm(): Float = rangePx / DeployableBlueprint.WORLD_RANGE_DIVISOR
 }
 
 data class ZombieHostile(
