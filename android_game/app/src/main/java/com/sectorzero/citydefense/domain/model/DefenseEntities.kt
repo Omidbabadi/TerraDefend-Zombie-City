@@ -12,6 +12,11 @@ enum class AndroidTouchActionMode {
     MOVE_ARMY_ON_ROADS
 }
 
+enum class SquadStance(val shortLabel: String) {
+    ATTACK_MOVE("ADVANCE"),
+    HOLD_LINE("HOLD")
+}
+
 enum class DockTabCategory(val title: String) {
     DEFENSIVE("1. Defense"),
     ECONOMY("2. Economy & HQ"),

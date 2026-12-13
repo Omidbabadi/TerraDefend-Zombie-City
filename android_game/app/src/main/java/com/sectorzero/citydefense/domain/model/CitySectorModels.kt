@@ -6,6 +6,91 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 
+enum class MapTileStyle(val shortLabel: String, val displayName: String) {
+    SATELLITE_ESRI("SAT", "Esri Satellite"),
+    DARK_TACTICAL("DARK", "Dark Tactical Streets"),
+    OSM_STREETS("OSM", "OpenStreetMap"),
+    OFFLINE_GRID("GRID", "Offline Tactical Grid");
+
+    fun next(): MapTileStyle {
+        val list = entries
+        return list[(ordinal + 1) % list.size]
+    }
+}
+
+enum class DistrictBonusType(
+    val shortBadge: String,
+    val description: String
+) {
+    SCRAP_SURGE("+30% SCRAP", "Industrial salvage machinery boosts all Scrap output by 30%"),
+    POWER_SURGE("+16 PWR", "Substation backbone adds +16 free Power to your grid"),
+    FIELD_MEDIC("+8 HP/s", "City Hospital auto-repairs squads and base structures"),
+    FUEL_SURGE("+3.5 FUEL/s", "Refinery pipeline supplies +3.5 Fuel every second"),
+    ARMORY_BUFF("+20% DMG", "Military depot boosts all turret & squad firepower by 20%"),
+    RAPID_SUPPLY("+6 SUP", "Transit hub adds +6 Supply Cap and +15% squad speed")
+}
+
+data class ZombieHive(
+    val id: String,
+    val normX: Float,
+    val normY: Float,
+    val hp: Float,
+    val maxHp: Float,
+    val tier: Int = 1,
+    val spawnCooldownSec: Float = 8f,
+    val destroyed: Boolean = false
+)
+
+data class CityDistrict(
+    val id: String,
+    val name: String,
+    val bonusType: DistrictBonusType,
+    val centerX: Float,
+    val centerY: Float,
+    val halfSpanX: Float,
+    val halfSpanY: Float,
+    val hive: ZombieHive,
+    val liberated: Boolean = false
+) {
+    fun contains(px: Float, py: Float): Boolean {
+        return abs(px - centerX) <= halfSpanX && abs(py - centerY) <= halfSpanY
+    }
+}
+
+enum class DayNightPhase(val label: String) {
+    DAY("DAY"),
+    NIGHT("BLOOD MOON")
+}
+
+data class DayNightState(
+    val dayNumber: Int = 1,
+    val phase: DayNightPhase = DayNightPhase.DAY,
+    val phaseElapsedSec: Float = 0f,
+    val phaseDurationSec: Float = DAY_DURATION_SEC
+) {
+    companion object {
+        const val DAY_DURATION_SEC = 40f
+        const val NIGHT_DURATION_SEC = 25f
+    }
+
+    val secondsRemaining: Int
+        get() = max(0, (phaseDurationSec - phaseElapsedSec).toInt())
+
+    val nightIntensity: Float
+        get() = when (phase) {
+            DayNightPhase.DAY -> {
+                // Smooth dusk ramp during last 5s of day
+                val rem = phaseDurationSec - phaseElapsedSec
+                if (rem < 5f) ((5f - rem) / 5f) * 0.45f else 0f
+            }
+            DayNightPhase.NIGHT -> {
+                // Smooth dawn fade during last 4s of night
+                val rem = phaseDurationSec - phaseElapsedSec
+                if (rem < 4f) 0.45f + (rem / 4f) * 0.55f else 1f
+            }
+        }
+}
+
 data class GeoPoint(
     val x: Float,
     val y: Float,
@@ -82,13 +167,14 @@ data class CitySector(
     val city: String,
     val centerLat: Double,
     val centerLng: Double,
-    val zoom: Double = 15.2,
+    val zoom: Double = 16.0,
     val halfSpanLat: Double = DEFAULT_HALF_SPAN_LAT,
     val cachedTimestampMs: Long? = null,
     val tilePackageSizeKb: Int = 6420,
     val threatRating: String,
     val roads: List<RealRoadCorridor>,
-    val resourceNodes: List<MapResourceNode> = emptyList()
+    val resourceNodes: List<MapResourceNode> = emptyList(),
+    val districts: List<CityDistrict> = emptyList()
 ) {
     companion object {
         const val DEFAULT_HALF_SPAN_LAT = 0.0065
@@ -123,7 +209,7 @@ data class CitySector(
 /**
  * Exact screen-space bounding box of the normalized [0..1] x [0..1] city world,
  * computed directly from OsmDroid's MapView projection so buildings, roads,
- * squads, and zombies remain pixel-locked to Esri satellite streets on any screen.
+ * squads, and zombies remain pixel-locked to map streets on any screen.
  */
 data class CityScreenBounds(
     val leftPx: Float,
@@ -164,16 +250,16 @@ data class CityScreenBounds(
 }
 
 /**
- * Geographic camera controlling both OsmDroid's Satellite MapView and the tactical overlay.
+ * Geographic camera controlling both OsmDroid's MapView and the tactical overlay.
  */
 data class WorldCamera(
     val centerLat: Double,
     val centerLng: Double,
-    val zoom: Double = 15.2
+    val zoom: Double = 16.0
 ) {
     companion object {
         const val MIN_ZOOM = 13.5
-        const val MAX_ZOOM = 18.0
+        const val MAX_ZOOM = 18.2
 
         fun forSector(sector: CitySector): WorldCamera {
             return WorldCamera(
@@ -188,6 +274,14 @@ data class WorldCamera(
          */
         fun formatEsriSatelliteTileUrl(z: Int, x: Int, y: Int): String {
             return "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+        }
+
+        /**
+         * CartoDB Dark Matter tactical street tiles use standard /{z}/{x}/{y}.png.
+         */
+        fun formatDarkTacticalTileUrl(z: Int, x: Int, y: Int): String {
+            val sub = arrayOf("a", "b", "c")[abs(x + y) % 3]
+            return "https://$sub.basemaps.cartocdn.com/dark_all/$z/$x/$y.png"
         }
     }
 
@@ -208,6 +302,11 @@ data class WorldCamera(
         val nextLat = (centerLat + dLat).coerceIn(sector.centerLat - maxPanLat, sector.centerLat + maxPanLat)
         val nextLng = (centerLng + dLng).coerceIn(sector.centerLng - maxPanLng, sector.centerLng + maxPanLng)
         return copy(centerLat = nextLat, centerLng = nextLng)
+    }
+
+    fun focusOnWorldPoint(normX: Float, normY: Float, sector: CitySector): WorldCamera {
+        val (lat, lng) = sector.worldToGeo(normX.coerceIn(0.05f, 0.95f), normY.coerceIn(0.05f, 0.95f))
+        return copy(centerLat = lat, centerLng = lng)
     }
 
     fun zoomByScale(scaleFactor: Float): WorldCamera {

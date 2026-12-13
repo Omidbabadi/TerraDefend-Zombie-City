@@ -1,6 +1,10 @@
 package com.sectorzero.citydefense.presentation.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,7 +39,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -45,18 +49,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
 import com.sectorzero.citydefense.domain.model.CityScreenBounds
+import com.sectorzero.citydefense.domain.model.DayNightPhase
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
 import com.sectorzero.citydefense.domain.model.DockTabCategory
 import com.sectorzero.citydefense.domain.model.GameScreenPhase
+import com.sectorzero.citydefense.domain.model.SquadStance
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
+import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameViewModel
 import kotlin.math.roundToInt
 
@@ -68,6 +79,130 @@ private val SectorZeroDarkScheme = darkColorScheme(
     surface = Color(0xFF0F172A)
 )
 
+@Composable
+private fun TacticalPillButton(
+    text: String,
+    textColor: Color,
+    backgroundColor: Color = Color(0xEE1E293B),
+    borderColor: Color = Color(0xFF334155),
+    onClick: () -> Unit
+) {
+    Surface(
+        color = backgroundColor,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun TacticalMinimap(
+    state: AndroidGameUiState,
+    cityBounds: CityScreenBounds?,
+    onJumpToWorld: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color(0xE6090D16),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.5.dp, Color(0xFF334155)),
+        modifier = modifier.size(88.dp)
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        if (size.width > 0 && size.height > 0) {
+                            onJumpToWorld(
+                                (offset.x / size.width.toFloat()).coerceIn(0.05f, 0.95f),
+                                (offset.y / size.height.toFloat()).coerceIn(0.05f, 0.95f)
+                            )
+                        }
+                    }
+                }
+        ) {
+            val mw = size.width
+            val mh = size.height
+
+            // Districts on minimap
+            state.districts.forEach { d ->
+                val left = (d.centerX - d.halfSpanX).coerceIn(0f, 1f) * mw
+                val top = (d.centerY - d.halfSpanY).coerceIn(0f, 1f) * mh
+                val dw = (d.halfSpanX * 2f * mw).coerceAtMost(mw - left)
+                val dh = (d.halfSpanY * 2f * mh).coerceAtMost(mh - top)
+                drawRect(
+                    color = if (d.liberated) Color(0x5522C55E) else Color(0x55EF4444),
+                    topLeft = Offset(left, top),
+                    size = Size(dw, dh)
+                )
+                if (!d.liberated && !d.hive.destroyed) {
+                    drawCircle(
+                        color = Color(0xFFFF3B30),
+                        radius = 3.2f,
+                        center = Offset(d.hive.normX * mw, d.hive.normY * mh)
+                    )
+                }
+            }
+
+            // Primary HQ
+            drawRect(
+                color = Color(0xFF22C55E),
+                topLeft = Offset(0.5f * mw - 3f, 0.5f * mh - 3f),
+                size = Size(6f, 6f)
+            )
+
+            // Buildings
+            state.buildings.forEach { b ->
+                drawCircle(
+                    color = Color(0xFFF59E0B),
+                    radius = 1.8f,
+                    center = Offset(b.normX * mw, b.normY * mh)
+                )
+            }
+
+            // Units
+            state.units.forEach { u ->
+                drawCircle(
+                    color = Color(0xFF38BDF8),
+                    radius = 2.2f,
+                    center = Offset(u.normX * mw, u.normY * mh)
+                )
+            }
+
+            // Camera viewport indicator
+            if (cityBounds != null && cityBounds.isValid) {
+                val (vLeft, vTop) = cityBounds.screenToWorld(0f, 0f)
+                val (vRight, vBottom) = cityBounds.screenToWorld(
+                    cityBounds.widthPx.coerceAtLeast(1f),
+                    cityBounds.heightPx.coerceAtLeast(1f)
+                )
+                val cl = vLeft.coerceIn(0f, 1f) * mw
+                val ct = vTop.coerceIn(0f, 1f) * mh
+                val cr = vRight.coerceIn(0f, 1f) * mw
+                val cb = vBottom.coerceIn(0f, 1f) * mh
+                if (cr > cl + 4f && cb > ct + 4f) {
+                    drawRect(
+                        color = Color(0xCCFFFFFF),
+                        topLeft = Offset(cl, ct),
+                        size = Size(cr - cl, cb - ct),
+                        style = Stroke(width = 1.2f)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
@@ -76,12 +211,20 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
     var cityBounds by remember { mutableStateOf<CityScreenBounds?>(null) }
     var armoryTabIndex by remember { mutableIntStateOf(0) }
 
+    val tacticalChipColors = FilterChipDefaults.filterChipColors(
+        containerColor = Color(0xEE0F172A),
+        labelColor = Color(0xFFE2E8F0),
+        selectedContainerColor = Color(0xFF2563EB),
+        selectedLabelColor = Color.White
+    )
+
     MaterialTheme(colorScheme = SectorZeroDarkScheme) {
         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF090D16))) {
-            // 1. Live Whole-City Satellite Map Layer (Esri World Imagery {z}/{y}/{x})
+            // 1. Live Whole-City Map Layer (Esri Satellite / Carto Dark / OSM / Offline Grid)
             SatelliteMapComposable(
                 sector = state.activeSector,
                 camera = state.camera,
+                mapStyle = state.mapTileStyle,
                 onBoundsChanged = { cityBounds = it },
                 modifier = Modifier.fillMaxSize()
             )
@@ -120,7 +263,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xCC090D16))
+                        .background(Color(0xD6090D16))
                         .padding(24.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -129,7 +272,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "SATELLITE SECTOR · ${state.activeSector?.name ?: "LOADING"}",
+                            text = "SECTOR · ${state.activeSector?.name ?: "LOADING"}",
                             color = Color(0xFFF59E0B),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
@@ -151,7 +294,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Build bases on real satellite cities, capture Scrapyards, Fuel Depots & Substations, barricade roads, and conquer 100% of the city.",
+                            text = "Build your off-road base on real cities, survive Blood Moon nights, raid 6 Zombie Hives along real streets, and liberate the whole city.",
                             color = Color(0xFFCBD5E1),
                             fontSize = 14.sp
                         )
@@ -179,143 +322,193 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                     }
 
                     Text(
-                        text = "Drag to Pan · Pinch to Zoom · Barricade Roads · Capture Resource Nodes",
+                        text = "Drag to Pan · Pinch to Zoom · Raid Zombie Hives · Tap MAP to switch Satellite/Dark Streets",
                         color = Color(0xFF94A3B8),
                         fontSize = 12.sp
                     )
                 }
             } else {
-                // 4. Active Tactical HUD (2-Row Status Bar + Inspector + Bottom 4-Tab Dock)
+                // 4. Active Tactical HUD (Top Bar + Minimap + Alert + Inspector + Bottom Controls)
                 Column(
                     modifier = Modifier.fillMaxSize().padding(10.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Top Tactical Status Bar
-                    Surface(
-                        color = Color(0xEB090D16),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Top Tactical Status Bar (Zero clipping, crisp pills)
+                        Surface(
+                            color = Color(0xF0090D16),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFF1E293B)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(
-                                    text = "HQ ${state.primaryHqHp.roundToInt()} · ${state.playerControlPercent}% CITY",
-                                    color = Color(0xFF10B981),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (state.breathingSecondsRemaining > 0) {
-                                        "W${state.waveNumber} · ${state.breathingSecondsRemaining}s"
-                                    } else {
-                                        "W${state.waveNumber} · ${state.zombies.size} ZOM"
-                                    },
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(
-                                        onClick = { viewModel.toggleSoundMuted() },
-                                        modifier = Modifier.height(30.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (state.isSoundMuted) "MUTE" else "SFX",
-                                            color = if (state.isSoundMuted) Color(0xFF94A3B8) else Color(0xFF10B981),
-                                            fontSize = 10.sp,
+                                            text = "HQ ${state.primaryHqHp.roundToInt()}",
+                                            color = Color(0xFF10B981),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${state.liberatedDistrictCount}/${state.totalDistrictCount} DIST · ${state.playerControlPercent}%",
+                                            color = Color(0xFF34D399),
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { viewModel.recenterCameraOnHq() },
-                                        modifier = Modifier.size(30.dp)
+
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Home,
-                                            contentDescription = "Recenter HQ",
-                                            tint = Color(0xFF38BDF8)
+                                        TacticalPillButton(
+                                            text = state.mapTileStyle.shortLabel,
+                                            textColor = Color(0xFF38BDF8),
+                                            onClick = { viewModel.cycleMapTileStyle() }
                                         )
+                                        TacticalPillButton(
+                                            text = if (state.isSoundMuted) "MUTE" else "SFX",
+                                            textColor = if (state.isSoundMuted) Color(0xFF94A3B8) else Color(0xFF22C55E),
+                                            onClick = { viewModel.toggleSoundMuted() }
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.recenterCameraOnHq() },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Home,
+                                                contentDescription = "Recenter HQ",
+                                                tint = Color(0xFF38BDF8),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.togglePause() },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Menu,
+                                                contentDescription = "Pause Menu",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
-                                    IconButton(
-                                        onClick = { viewModel.togglePause() },
-                                        modifier = Modifier.size(30.dp)
+                                }
+
+                                // Row 2: Day/Night + Wave + 3-Resource Strip
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val isNight = state.dayNight.phase == DayNightPhase.NIGHT
+                                    Text(
+                                        text = "${state.dayNight.phase.label} D${state.dayNight.dayNumber} (${state.dayNight.secondsRemaining}s)",
+                                        color = if (isNight) Color(0xFFFB7185) else Color(0xFFFDE047),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = if (state.breathingSecondsRemaining > 0) {
+                                            "W${state.waveNumber} (${state.breathingSecondsRemaining}s)"
+                                        } else {
+                                            "W${state.waveNumber} · ${state.zombies.size}Z"
+                                        },
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "SCRAP ${state.scrap} (+${state.scrapPerSec.roundToInt()}/s)",
+                                        color = Color(0xFFF59E0B),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "FUEL ${state.fuel} (+${"%.1f".format(state.fuelPerSec)}/s)",
+                                        color = Color(0xFF06B6D4),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (state.powerGrid.isLowPower) {
+                                            "LOW PWR ${state.powerGrid.consumed}/${state.powerGrid.produced}"
+                                        } else {
+                                            "PWR ${state.powerGrid.consumed}/${state.powerGrid.produced}"
+                                        },
+                                        color = if (state.powerGrid.isLowPower) Color(0xFFEF4444) else Color(0xFFFDE047),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "SUP ${state.unitSupplyUsed}/${state.unitSupplyCap}",
+                                        color = Color(0xFF34D399),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        // Sub-top row: Banner Alert (left) + Interactive Tactical Minimap (right)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                state.bannerAlert?.let { alert ->
+                                    Surface(
+                                        color = Color(0xEE0F172A),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF334155))
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Menu,
-                                            contentDescription = "Pause Menu",
-                                            tint = Color.White
+                                        Text(
+                                            text = alert,
+                                            color = Color(0xFFFBBF24),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }
                                 }
                             }
 
-                            // 3-Resource + Supply Strip
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = "SCRAP ${state.scrap} (+${state.scrapPerSec.roundToInt()}/s)",
-                                    color = Color(0xFFF59E0B),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                TacticalPillButton(
+                                    text = if (state.showMinimap) "RADAR ON" else "RADAR OFF",
+                                    textColor = Color(0xFFCBD5E1),
+                                    onClick = { viewModel.toggleMinimap() }
                                 )
-                                Text(
-                                    text = "FUEL ${state.fuel} (+${"%.1f".format(state.fuelPerSec)}/s)",
-                                    color = Color(0xFF06B6D4),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (state.powerGrid.isLowPower) {
-                                        "LOW PWR ${state.powerGrid.consumed}/${state.powerGrid.produced}"
-                                    } else {
-                                        "PWR ${state.powerGrid.consumed}/${state.powerGrid.produced}"
-                                    },
-                                    color = if (state.powerGrid.isLowPower) Color(0xFFEF4444) else Color(0xFFFDE047),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "SUP ${state.unitSupplyUsed}/${state.unitSupplyCap}",
-                                    color = Color(0xFF34D399),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${state.wallet.gems} GEMS",
-                                    color = Color(0xFF38BDF8),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                if (state.showMinimap) {
+                                    TacticalMinimap(
+                                        state = state,
+                                        cityBounds = cityBounds,
+                                        onJumpToWorld = { nx, ny -> viewModel.jumpCameraToWorldPoint(nx, ny) }
+                                    )
+                                }
                             }
                         }
                     }
 
-                    state.bannerAlert?.let { alert ->
-                        Surface(
-                            color = Color(0xEE0F172A),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        ) {
-                            Text(
-                                text = alert,
-                                color = Color(0xFFFBBF24),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    // Bottom Stack: Selected Building Inspector + Mode Switcher + 4-Tab Dock
+                    // Bottom Stack: Building Inspector + High-Contrast Action Strip + 4-Tab Dock
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         state.selectedBuilding?.let { b ->
                             val repairCost = viewModel.getSelectedBuildingRepairCost()
@@ -327,8 +520,9 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 else -> "0 PWR"
                             }
                             Surface(
-                                color = Color(0xF20F172A),
+                                color = Color(0xF50F172A),
                                 shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color(0xFF334155)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
@@ -389,34 +583,61 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             }
                         }
 
-                        // Touch Action Switcher + Call Wave
+                        // High-Contrast Action Controls Strip (dark solid pills over any map brightness)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val baseBuildingsCount = state.buildings.count { !it.blueprint.requiresRoadPlacement }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(
-                                    selected = state.touchActionMode == AndroidTouchActionMode.BUILD_OR_INSPECT,
-                                    onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.BUILD_OR_INSPECT) },
-                                    label = { Text("BUILD ($baseBuildingsCount/${state.maxBuildingSlots})", fontSize = 11.sp) }
-                                )
-                                FilterChip(
-                                    selected = state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
-                                    onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) },
-                                    label = { Text("MOVE (${state.units.size})", fontSize = 11.sp) }
+                            FilterChip(
+                                selected = state.touchActionMode == AndroidTouchActionMode.BUILD_OR_INSPECT,
+                                onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.BUILD_OR_INSPECT) },
+                                colors = tacticalChipColors,
+                                label = { Text("BUILD ($baseBuildingsCount/${state.maxBuildingSlots})", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            )
+                            FilterChip(
+                                selected = state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
+                                onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) },
+                                colors = tacticalChipColors,
+                                label = { Text("MOVE (${state.units.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            )
+                            TacticalPillButton(
+                                text = state.squadStance.shortLabel,
+                                textColor = if (state.squadStance == SquadStance.ATTACK_MOVE) Color(0xFF22C55E) else Color(0xFFF59E0B),
+                                backgroundColor = Color(0xEE0F172A),
+                                borderColor = if (state.squadStance == SquadStance.ATTACK_MOVE) Color(0xFF22C55E) else Color(0xFFF59E0B),
+                                onClick = { viewModel.toggleSquadStance() }
+                            )
+                            if (state.liberatedDistrictCount < state.totalDistrictCount) {
+                                TacticalPillButton(
+                                    text = "RAID HIVE",
+                                    textColor = Color(0xFF090D16),
+                                    backgroundColor = if (state.units.isNotEmpty()) Color(0xFFEF4444) else Color(0xAA475569),
+                                    borderColor = Color(0xFFFB7185),
+                                    onClick = {
+                                        if (viewModel.raidNearestHive()) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    }
                                 )
                             }
-                            OutlinedButton(onClick = { viewModel.callWaveEarly() }) {
-                                Text("WAVE +25S", fontSize = 11.sp)
-                            }
+                            TacticalPillButton(
+                                text = "WAVE +25S",
+                                textColor = Color(0xFFF59E0B),
+                                backgroundColor = Color(0xEE0F172A),
+                                borderColor = Color(0xFFF59E0B),
+                                onClick = { viewModel.callWaveEarly() }
+                            )
                         }
 
                         // 4-Tab Command Dock
                         Surface(
-                            color = Color(0xF2090D16),
+                            color = Color(0xF5090D16),
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFF1E293B)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
@@ -428,6 +649,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                         FilterChip(
                                             selected = state.activeDockTab == tab,
                                             onClick = { viewModel.selectDockTab(tab) },
+                                            colors = tacticalChipColors,
                                             label = { Text(tab.title, fontSize = 11.sp) }
                                         )
                                     }
@@ -483,6 +705,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                                 FilterChip(
                                                     selected = state.selectedBlueprint == bp,
                                                     onClick = { viewModel.selectBlueprint(bp) },
+                                                    colors = tacticalChipColors,
                                                     label = {
                                                         Text("${bp.displayName} · $costLabel", fontSize = 11.sp)
                                                     }
@@ -496,7 +719,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                 }
             }
 
-            // 5. Pause Overlay
+            // 5. Pause Overlay (includes Map Style & District Status)
             if (state.phase == GameScreenPhase.PAUSED) {
                 Box(
                     modifier = Modifier
@@ -507,10 +730,12 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                     Surface(
                         color = Color(0xFF0F172A),
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(0.86f)
+                        modifier = Modifier.fillMaxWidth(0.88f)
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier
+                                .padding(20.dp)
+                                .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
@@ -520,15 +745,21 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "${state.activeSector?.name ?: ""} · Wave ${state.waveNumber} · ${state.playerControlPercent}% Controlled",
+                                text = "${state.activeSector?.name ?: ""} · Day ${state.dayNight.dayNumber} · ${state.liberatedDistrictCount}/${state.totalDistrictCount} Districts Liberated",
                                 color = Color(0xFF94A3B8),
-                                fontSize = 13.sp
+                                fontSize = 12.sp
                             )
                             Button(
                                 onClick = { viewModel.togglePause() },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("RESUME BATTLE", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.cycleMapTileStyle() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("MAP STYLE: ${state.mapTileStyle.displayName}", color = Color(0xFF38BDF8))
                             }
                             OutlinedButton(
                                 onClick = { viewModel.setArmoryStoreVisible(true) },
@@ -588,8 +819,8 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 fontSize = 14.sp
                             )
                             HorizontalDivider(color = Color(0xFF1E293B))
-                            Text("Wave Reached: ${state.waveNumber} (Best: ${state.wallet.bestWave})", color = Color.White, fontSize = 13.sp)
-                            Text("City Control: ${state.playerControlPercent}%", color = Color(0xFF10B981), fontSize = 13.sp)
+                            Text("Districts Liberated: ${state.liberatedDistrictCount}/${state.totalDistrictCount} (${state.playerControlPercent}%)", color = Color(0xFF10B981), fontSize = 13.sp)
+                            Text("Survived: Day ${state.dayNight.dayNumber} · Wave ${state.waveNumber} (Best: W${state.wallet.bestWave})", color = Color.White, fontSize = 13.sp)
                             Text("Zombies Eliminated: ${state.zombiesEliminated}", color = Color.White, fontSize = 13.sp)
                             Text("Score: ${state.runScore} · Gems Earned: +${state.gemsEarnedThisRun}", color = Color(0xFFF59E0B), fontSize = 13.sp)
                             Spacer(modifier = Modifier.height(6.dp))
@@ -693,7 +924,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     Text(city.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text("${city.city} · ${city.roads.size} Real Roads · ${city.resourceNodes.size} Resource Nodes", fontSize = 11.sp)
+                                    Text("${city.city} · ${city.roads.size} Roads · ${city.districts.size} Districts", fontSize = 11.sp)
                                 }
                             }
                         }

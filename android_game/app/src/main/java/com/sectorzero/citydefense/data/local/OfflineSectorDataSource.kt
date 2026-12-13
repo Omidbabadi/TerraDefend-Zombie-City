@@ -36,7 +36,11 @@ class OfflineSectorDataSource(private val context: Context) {
 
     private val nodeGenerator = RoadNetworkPathfinder()
     private val presetSectors: List<CitySector> = buildPresetSatelliteCities().map { s ->
-        s.copy(resourceNodes = nodeGenerator.generateResourceNodesForSector(s.id, s.roads))
+        s.copy(
+            zoom = 16.0,
+            resourceNodes = nodeGenerator.generateResourceNodesForSector(s.id, s.roads),
+            districts = nodeGenerator.generateDistrictsForSector(s.id, s.roads)
+        )
     }
 
     fun observeCachedSectors(): Flow<List<CitySector>> {
@@ -194,13 +198,14 @@ class OfflineSectorDataSource(private val context: Context) {
             city = countryOrRegion,
             centerLat = centerLat,
             centerLng = centerLng,
-            zoom = 15.2,
+            zoom = 16.0,
             halfSpanLat = halfSpanLat,
             cachedTimestampMs = System.currentTimeMillis(),
             tilePackageSizeKb = 5240,
             threatRating = "REAL OSRM ROAD NETWORK",
             roads = tracedRoads,
-            resourceNodes = nodeGenerator.generateResourceNodesForSector(sectorId, tracedRoads)
+            resourceNodes = nodeGenerator.generateResourceNodesForSector(sectorId, tracedRoads),
+            districts = nodeGenerator.generateDistrictsForSector(sectorId, tracedRoads)
         )
     }
 
@@ -312,13 +317,14 @@ class OfflineSectorDataSource(private val context: Context) {
                         city = obj.getString("city"),
                         centerLat = obj.getDouble("centerLat"),
                         centerLng = obj.getDouble("centerLng"),
-                        zoom = obj.optDouble("zoom", 15.2),
+                        zoom = obj.optDouble("zoom", 16.0),
                         halfSpanLat = obj.optDouble("halfSpanLat", CitySector.DEFAULT_HALF_SPAN_LAT),
                         cachedTimestampMs = obj.optLong("cachedTimestampMs", 0L).takeIf { it > 0L },
                         tilePackageSizeKb = obj.optInt("tilePackageSizeKb", 5240),
                         threatRating = obj.optString("threatRating", "CACHED SECTOR"),
                         roads = roads,
-                        resourceNodes = nodeGenerator.generateResourceNodesForSector(decodedId, roads)
+                        resourceNodes = nodeGenerator.generateResourceNodesForSector(decodedId, roads),
+                        districts = nodeGenerator.generateDistrictsForSector(decodedId, roads)
                     )
                 )
             }

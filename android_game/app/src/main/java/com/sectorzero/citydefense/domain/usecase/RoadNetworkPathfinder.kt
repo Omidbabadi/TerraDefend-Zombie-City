@@ -1,8 +1,10 @@
 package com.sectorzero.citydefense.domain.usecase
 
+import com.sectorzero.citydefense.domain.model.CityDistrict
 import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.DefenseBuilding
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
+import com.sectorzero.citydefense.domain.model.DistrictBonusType
 import com.sectorzero.citydefense.domain.model.GeoPoint
 import com.sectorzero.citydefense.domain.model.MapResourceNode
 import com.sectorzero.citydefense.domain.model.MilitaryUnit
@@ -10,6 +12,7 @@ import com.sectorzero.citydefense.domain.model.PowerGridStatus
 import com.sectorzero.citydefense.domain.model.RealRoadCorridor
 import com.sectorzero.citydefense.domain.model.ResourceNodeType
 import com.sectorzero.citydefense.domain.model.SquareTerritoryZone
+import com.sectorzero.citydefense.domain.model.ZombieHive
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -218,12 +221,74 @@ class RoadNetworkPathfinder {
     }
 
     /**
+     * Generates 6 Named City Districts surrounding the Central HQ, each guarded by a destroyable
+     * Zombie Hive positioned within road-assault range so player squads can raid and liberate them.
+     */
+    fun generateDistrictsForSector(
+        sectorId: String,
+        roads: List<RealRoadCorridor>
+    ): List<CityDistrict> {
+        data class DistrictSpec(
+            val name: String,
+            val bonus: DistrictBonusType,
+            val cx: Float,
+            val cy: Float,
+            val tier: Int,
+            val hp: Float
+        )
+
+        val specs = listOf(
+            DistrictSpec("Industrial Zone", DistrictBonusType.SCRAP_SURGE, 0.20f, 0.22f, 1, 480f),
+            DistrictSpec("General Hospital", DistrictBonusType.FIELD_MEDIC, 0.50f, 0.14f, 1, 520f),
+            DistrictSpec("Power Grid", DistrictBonusType.POWER_SURGE, 0.82f, 0.22f, 2, 680f),
+            DistrictSpec("Fuel Refinery", DistrictBonusType.FUEL_SURGE, 0.18f, 0.78f, 2, 720f),
+            DistrictSpec("Transit Terminal", DistrictBonusType.RAPID_SUPPLY, 0.50f, 0.86f, 2, 760f),
+            DistrictSpec("Military Armory", DistrictBonusType.ARMORY_BUFF, 0.82f, 0.78f, 3, 980f)
+        )
+
+        return specs.mapIndexed { idx, spec ->
+            // Place each Hive near its district center, pulled close enough to the nearest road for squad raids
+            var hx = spec.cx
+            var hy = spec.cy
+            if (roads.isNotEmpty()) {
+                val proj = projectPointToNearestRoad(hx, hy, roads)
+                if (proj.distance > 0.065f) {
+                    val t = ((proj.distance - 0.055f) / proj.distance).coerceIn(0f, 0.75f)
+                    hx = (hx + (proj.x - hx) * t).coerceIn(0.09f, 0.91f)
+                    hy = (hy + (proj.y - hy) * t).coerceIn(0.09f, 0.91f)
+                }
+            }
+            CityDistrict(
+                id = "${sectorId}_dist_$idx",
+                name = spec.name,
+                bonusType = spec.bonus,
+                centerX = spec.cx,
+                centerY = spec.cy,
+                halfSpanX = 0.16f,
+                halfSpanY = 0.14f,
+                hive = ZombieHive(
+                    id = "${sectorId}_hive_$idx",
+                    normX = hx,
+                    normY = hy,
+                    hp = spec.hp,
+                    maxHp = spec.hp,
+                    tier = spec.tier,
+                    spawnCooldownSec = 10f + idx * 2.5f
+                ),
+                liberated = false
+            )
+        }
+    }
+
+    /**
      * Computes live base Power Grid production vs consumption.
-     * Primary HQ provides +12 base power; Power Generators, Forward HQs, and captured Substations add more.
+     * Primary HQ provides +12 base power; Power Generators, Forward HQs, Substations,
+     * and a liberated Power Grid District (+16) add more.
      */
     fun computePowerGrid(
         buildings: List<DefenseBuilding>,
-        nodes: List<MapResourceNode>
+        nodes: List<MapResourceNode>,
+        districts: List<CityDistrict> = emptyList()
     ): PowerGridStatus {
         var produced = 12 // Primary HQ reactor
         var consumed = 0
@@ -242,6 +307,9 @@ class RoadNetworkPathfinder {
                 produced += n.type.powerBonus
             }
         }
+        if (districts.any { it.liberated && it.bonusType == DistrictBonusType.POWER_SURGE }) {
+            produced += 16
+        }
         return PowerGridStatus(produced = produced, consumed = consumed)
     }
 
@@ -250,11 +318,15 @@ class RoadNetworkPathfinder {
      */
     fun computeUnitSupply(
         buildings: List<DefenseBuilding>,
-        units: List<MilitaryUnit>
+        units: List<MilitaryUnit>,
+        districts: List<CityDistrict> = emptyList()
     ): Pair<Int, Int> {
-        val cap = 6 + buildings
+        var cap = 6 + buildings
             .filter { it.hp > 0f && it.buildProgress >= 1f }
             .sumOf { it.blueprint.supplyBonus }
+        if (districts.any { it.liberated && it.bonusType == DistrictBonusType.RAPID_SUPPLY }) {
+            cap += 6
+        }
         val used = units.filter { it.hp > 0f }.sumOf { it.unitType.supplyCost }
         return Pair(used, cap)
     }
