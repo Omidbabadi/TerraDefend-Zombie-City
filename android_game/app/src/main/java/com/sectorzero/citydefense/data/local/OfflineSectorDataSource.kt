@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.sectorzero.citydefense.domain.model.ActiveCampaignSnapshot
 import com.sectorzero.citydefense.domain.model.CitySearchResult
 import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.CommanderWallet
@@ -32,6 +33,8 @@ class OfflineSectorDataSource(private val context: Context) {
     private val gemsKey = intPreferencesKey("commander_gems")
     private val bestScoreKey = intPreferencesKey("commander_best_score")
     private val bestWaveKey = intPreferencesKey("commander_best_wave")
+    private val conqueredCitiesKey = stringPreferencesKey("conquered_city_ids_csv")
+    private val activeCampaignKey = stringPreferencesKey("active_campaign_snapshot_v1")
     private val customSectorsKey = stringPreferencesKey("cached_custom_sectors_json")
 
     private val nodeGenerator = RoadNetworkPathfinder()
@@ -73,10 +76,17 @@ class OfflineSectorDataSource(private val context: Context) {
                 val lvl = prefs[intPreferencesKey("upg_${upg.id}")] ?: 1
                 upg.copy(level = lvl)
             }
+            val conquered = prefs[conqueredCitiesKey]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet()
             CommanderWallet(
                 gems = prefs[gemsKey] ?: 250,
                 bestScore = prefs[bestScoreKey] ?: 0,
                 bestWave = prefs[bestWaveKey] ?: 1,
+                conqueredCityIds = conquered,
                 upgrades = defaultUpgrades
             )
         }
@@ -87,9 +97,29 @@ class OfflineSectorDataSource(private val context: Context) {
             prefs[gemsKey] = wallet.gems
             prefs[bestScoreKey] = wallet.bestScore
             prefs[bestWaveKey] = wallet.bestWave
+            prefs[conqueredCitiesKey] = wallet.conqueredCityIds.joinToString(",")
             wallet.upgrades.forEach { upg ->
                 prefs[intPreferencesKey("upg_${upg.id}")] = upg.level
             }
+        }
+    }
+
+    fun observeSavedCampaign(): Flow<ActiveCampaignSnapshot?> {
+        return context.commanderDataStore.data.map { prefs ->
+            prefs[activeCampaignKey]?.let { CampaignSerializer.decode(it) }
+        }
+    }
+
+    suspend fun saveCampaignSnapshot(snapshot: ActiveCampaignSnapshot) {
+        val encoded = CampaignSerializer.encode(snapshot)
+        context.commanderDataStore.edit { prefs ->
+            prefs[activeCampaignKey] = encoded
+        }
+    }
+
+    suspend fun clearCampaignSnapshot() {
+        context.commanderDataStore.edit { prefs ->
+            prefs.remove(activeCampaignKey)
         }
     }
 
@@ -578,6 +608,128 @@ class OfflineSectorDataSource(private val context: Context) {
                         ),
                         51.5101,
                         -0.1340
+                    )
+                )
+            ),
+            CitySector(
+                id = "istanbul_taksim",
+                name = "Istanbul Citadel (Taksim & Istiklal)",
+                city = "Istanbul, Turkey",
+                centerLat = 41.0370,
+                centerLng = 28.9850,
+                zoom = 16.0,
+                cachedTimestampMs = 1730980000000L,
+                tilePackageSizeKb = 4420,
+                threatRating = "CAMPAIGN · BOSPHORUS CHOKEPOINTS",
+                roads = listOf(
+                    projectGpsPolylineToCorridor(
+                        "ist_nw",
+                        "Cumhuriyet Cd North",
+                        listOf(
+                            41.0425 to 28.9790,
+                            41.0402 to 28.9818,
+                            41.0384 to 28.9836,
+                            41.0370 to 28.9850
+                        ),
+                        41.0370,
+                        28.9850
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "ist_ne",
+                        "Inonu Cd Bosphorus",
+                        listOf(
+                            41.0405 to 28.9922,
+                            41.0390 to 28.9896,
+                            41.0379 to 28.9872,
+                            41.0370 to 28.9850
+                        ),
+                        41.0370,
+                        28.9850
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "ist_se",
+                        "Siraselviler South",
+                        listOf(
+                            41.0316 to 28.9892,
+                            41.0338 to 28.9876,
+                            41.0356 to 28.9862,
+                            41.0370 to 28.9850
+                        ),
+                        41.0370,
+                        28.9850
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "ist_sw",
+                        "Istiklal Ave West",
+                        listOf(
+                            41.0322 to 28.9776,
+                            41.0342 to 28.9804,
+                            41.0358 to 28.9829,
+                            41.0370 to 28.9850
+                        ),
+                        41.0370,
+                        28.9850
+                    )
+                )
+            ),
+            CitySector(
+                id = "berlin_alexanderplatz",
+                name = "Berlin Fortress (Alexanderplatz)",
+                city = "Berlin, Germany",
+                centerLat = 52.5219,
+                centerLng = 13.4132,
+                zoom = 16.0,
+                cachedTimestampMs = 1730980000000L,
+                tilePackageSizeKb = 4310,
+                threatRating = "CAMPAIGN · CENTRAL TRANSIT HUB",
+                roads = listOf(
+                    projectGpsPolylineToCorridor(
+                        "ber_nw",
+                        "Torstrasse NW",
+                        listOf(
+                            52.5272 to 13.4045,
+                            52.5250 to 13.4080,
+                            52.5232 to 13.4108,
+                            52.5219 to 13.4132
+                        ),
+                        52.5219,
+                        13.4132
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "ber_ne",
+                        "Karl-Marx-Allee East",
+                        listOf(
+                            52.5245 to 13.4228,
+                            52.5235 to 13.4192,
+                            52.5226 to 13.4160,
+                            52.5219 to 13.4132
+                        ),
+                        52.5219,
+                        13.4132
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "ber_se",
+                        "Alexanderstrasse South",
+                        listOf(
+                            52.5165 to 13.4196,
+                            52.5186 to 13.4172,
+                            52.5204 to 13.4150,
+                            52.5219 to 13.4132
+                        ),
+                        52.5219,
+                        13.4132
+                    ),
+                    projectGpsPolylineToCorridor(
+                        "ber_sw",
+                        "Karl-Liebknecht-Str SW",
+                        listOf(
+                            52.5174 to 13.4038,
+                            52.5192 to 13.4072,
+                            52.5207 to 13.4104,
+                            52.5219 to 13.4132
+                        ),
+                        52.5219,
+                        13.4132
                     )
                 )
             )

@@ -1,6 +1,7 @@
 package com.sectorzero.citydefense.data.repository
 
 import com.sectorzero.citydefense.data.local.OfflineSectorDataSource
+import com.sectorzero.citydefense.domain.model.ActiveCampaignSnapshot
 import com.sectorzero.citydefense.domain.model.CitySearchResult
 import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.CommanderWallet
@@ -51,5 +52,17 @@ class EconomyRepositoryImpl(
 
     override suspend fun saveCommanderWallet(wallet: CommanderWallet) {
         localDataSource.saveWallet(wallet)
+    }
+
+    override fun observeSavedCampaign(): Flow<ActiveCampaignSnapshot?> {
+        return localDataSource.observeSavedCampaign()
+    }
+
+    override suspend fun saveActiveCampaign(snapshot: ActiveCampaignSnapshot) {
+        localDataSource.saveCampaignSnapshot(snapshot)
+    }
+
+    override suspend fun clearSavedCampaign() {
+        localDataSource.clearCampaignSnapshot()
     }
 }

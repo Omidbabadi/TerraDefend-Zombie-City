@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.sectorzero.citydefense.data.audio.SfxCue
 import com.sectorzero.citydefense.data.map.NativeMapTileEngine
 import com.sectorzero.citydefense.di.AppContainer
+import com.sectorzero.citydefense.domain.model.ActiveCampaignSnapshot
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
 import com.sectorzero.citydefense.domain.model.CityDistrict
 import com.sectorzero.citydefense.domain.model.CityScreenBounds
@@ -25,6 +26,9 @@ import com.sectorzero.citydefense.domain.model.MilitaryUnit
 import com.sectorzero.citydefense.domain.model.PowerGridStatus
 import com.sectorzero.citydefense.domain.model.ProjectileStyle
 import com.sectorzero.citydefense.domain.model.ResourceNodeType
+import com.sectorzero.citydefense.domain.model.SavedBuildingState
+import com.sectorzero.citydefense.domain.model.SavedDistrictState
+import com.sectorzero.citydefense.domain.model.SavedUnitState
 import com.sectorzero.citydefense.domain.model.SquadStance
 import com.sectorzero.citydefense.domain.model.SquareTerritoryZone
 import com.sectorzero.citydefense.domain.model.StoreSupplyPack
@@ -75,6 +79,8 @@ data class AndroidGameUiState(
     val unitSupplyCap: Int = 6,
     val hasTechLab: Boolean = false,
     val wallet: CommanderWallet = CommanderWallet(),
+    val savedCampaign: ActiveCampaignSnapshot? = null,
+    val firstTimeConquestBonusAwarded: Boolean = false,
     val supplyPacks: List<StoreSupplyPack> = defaultStoreSupplyPacks(),
     val primaryHqHp: Float = 1000f,
     val primaryHqMaxHp: Float = 1000f,
@@ -178,6 +184,12 @@ class AndroidGameViewModel(
         viewModelScope.launch {
             container.economyRepository.observeCommanderWallet().collectLatest { wallet ->
                 _uiState.update { it.copy(wallet = wallet) }
+            }
+        }
+
+        viewModelScope.launch {
+            container.economyRepository.observeSavedCampaign().collectLatest { saved ->
+                _uiState.update { it.copy(savedCampaign = saved) }
             }
         }
 
@@ -337,6 +349,10 @@ class AndroidGameViewModel(
         val resetCamera = sector?.let { WorldCamera.forSector(it) }
 
         container.soundEngine.play(SfxCue.BUILD_PLACE, 0.5f)
+        if (sector != null) {
+            container.mapTileEngine.prefetchCitySectorTiles(sector, curr.mapTileStyle)
+        }
+        viewModelScope.launch { container.economyRepository.clearSavedCampaign() }
         _uiState.update {
             it.copy(
                 phase = GameScreenPhase.PLAYING,
@@ -363,6 +379,7 @@ class AndroidGameViewModel(
                 zombiesEliminated = 0,
                 runScore = 0,
                 gemsEarnedThisRun = 0,
+                firstTimeConquestBonusAwarded = false,
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = evalNodes,
                 districts = freshDistricts,
@@ -378,6 +395,225 @@ class AndroidGameViewModel(
         }
     }
 
+    fun saveCurrentCampaign(showBanner: Boolean = false) {
+        val state = _uiState.value
+        val sector = state.activeSector ?: return
+        if (state.phase != GameScreenPhase.PLAYING && state.phase != GameScreenPhase.PAUSED) return
+        val snapshot = buildCampaignSnapshot(state, sector)
+        viewModelScope.launch {
+            container.economyRepository.saveActiveCampaign(snapshot)
+        }
+        if (showBanner) {
+            postAlert("CAMPAIGN SAVED (${state.liberatedDistrictCount}/${state.totalDistrictCount} DISTRICTS)")
+        }
+    }
+
+    private fun buildCampaignSnapshot(state: AndroidGameUiState, sector: CitySector): ActiveCampaignSnapshot {
+        return ActiveCampaignSnapshot(
+            sectorId = sector.id,
+            sectorName = sector.name,
+            savedAtMs = System.currentTimeMillis(),
+            scrap = state.scrap,
+            fuel = state.fuel,
+            primaryHqHp = state.primaryHqHp,
+            primaryHqMaxHp = state.primaryHqMaxHp,
+            waveNumber = state.waveNumber,
+            dayNumber = state.dayNight.dayNumber,
+            dayNightPhaseName = state.dayNight.phase.name,
+            dayNightElapsedSec = state.dayNight.phaseElapsedSec,
+            zombiesEliminated = state.zombiesEliminated,
+            runScore = state.runScore,
+            gemsEarnedThisRun = state.gemsEarnedThisRun,
+            mapTileStyleName = state.mapTileStyle.name,
+            squadStanceName = state.squadStance.name,
+            buildings = state.buildings.map { b ->
+                SavedBuildingState(
+                    id = b.id,
+                    blueprintName = b.blueprint.name,
+                    normX = b.normX,
+                    normY = b.normY,
+                    level = b.level,
+                    hp = b.hp,
+                    maxHp = b.maxHp,
+                    buildProgress = b.buildProgress
+                )
+            },
+            units = state.units.map { u ->
+                SavedUnitState(
+                    id = u.id,
+                    unitTypeName = u.unitType.name,
+                    normX = u.normX,
+                    normY = u.normY,
+                    rallyX = u.rallyX,
+                    rallyY = u.rallyY,
+                    hp = u.hp,
+                    maxHp = u.maxHp
+                )
+            },
+            districts = state.districts.map { d ->
+                SavedDistrictState(
+                    id = d.id,
+                    liberated = d.liberated,
+                    hiveHp = d.hive.hp,
+                    hiveDestroyed = d.hive.destroyed
+                )
+            }
+        )
+    }
+
+    fun resumeSavedCampaign(): Boolean {
+        val state = _uiState.value
+        val snap = state.savedCampaign ?: return false
+        val sector = state.cachedSectors.firstOrNull { it.id == snap.sectorId }
+            ?: state.activeSector
+            ?: return false
+
+        val restoredBuildings = snap.buildings.mapNotNull { sb ->
+            val bp = runCatching { DeployableBlueprint.valueOf(sb.blueprintName) }.getOrNull() ?: return@mapNotNull null
+            DefenseBuilding(
+                id = sb.id,
+                blueprint = bp,
+                normX = sb.normX,
+                normY = sb.normY,
+                level = sb.level.coerceIn(1, 5),
+                hp = sb.hp.coerceAtLeast(1f),
+                maxHp = sb.maxHp.coerceAtLeast(1f),
+                buildProgress = sb.buildProgress.coerceIn(0f, 1f)
+            )
+        }
+
+        val restoredDistrictsBase = sector.districts.ifEmpty {
+            container.roadPathfinder.generateDistrictsForSector(sector.id, sector.roads)
+        }
+        val savedDistMap = snap.districts.associateBy { it.id }
+        val restoredDistricts = restoredDistrictsBase.map { d ->
+            val sd = savedDistMap[d.id]
+            if (sd != null) {
+                d.copy(
+                    liberated = sd.liberated,
+                    hive = d.hive.copy(hp = sd.hiveHp, destroyed = sd.hiveDestroyed)
+                )
+            } else d
+        }
+
+        val dmgMult = damageMultiplier(state.wallet, restoredDistricts)
+        val spdMult = troopSpeedMultiplier(state.wallet, restoredDistricts)
+        val restoredUnits = snap.units.mapNotNull { su ->
+            val ut = runCatching { TrainableUnitType.valueOf(su.unitTypeName) }.getOrNull() ?: return@mapNotNull null
+            val (_, baseDmg, rangePx, fireRate, speed) = when (ut) {
+                TrainableUnitType.RIFLE_SOLDIER -> arrayOf(190f, 18f, 128f, 2.6f, 0.082f)
+                TrainableUnitType.FLAME_SQUAD -> arrayOf(245f, 26f, 102f, 2.2f, 0.076f)
+                TrainableUnitType.HEAVY_SIEGE_TANK -> arrayOf(490f, 58f, 165f, 1.25f, 0.062f)
+            }
+            val path = container.roadPathfinder.computeRoadNetworkPath(su.normX, su.normY, su.rallyX, su.rallyY, sector.roads)
+            MilitaryUnit(
+                id = su.id,
+                unitType = ut,
+                ownerBuildingId = null,
+                selected = true,
+                normX = su.normX,
+                normY = su.normY,
+                rallyX = su.rallyX,
+                rallyY = su.rallyY,
+                roadPath = path,
+                roadPathIndex = 0,
+                hp = su.hp.coerceAtLeast(1f),
+                maxHp = su.maxHp.coerceAtLeast(1f),
+                rangePx = rangePx,
+                damage = baseDmg * if (ut == TrainableUnitType.RIFLE_SOLDIER) 1f else dmgMult,
+                fireRatePerSec = fireRate,
+                speedNormPerSec = speed * spdMult
+            )
+        }
+
+        val maxId = max(
+            restoredBuildings.maxOfOrNull { it.id } ?: 0L,
+            restoredUnits.maxOfOrNull { it.id } ?: 0L
+        )
+        nextEntityId = max(nextEntityId, maxId + 1L)
+
+        val ctrl = container.roadPathfinder.calculateMapControlPercentage(restoredBuildings, snap.primaryHqHp > 0f)
+        val rawNodes = sector.resourceNodes.ifEmpty {
+            container.roadPathfinder.generateResourceNodesForSector(sector.id, sector.roads)
+        }
+        val evalNodes = container.roadPathfinder.evaluateResourceNodes(rawNodes, ctrl.squareHqZones, restoredBuildings)
+        val power = container.roadPathfinder.computePowerGrid(restoredBuildings, evalNodes, restoredDistricts)
+        val (supUsed, supCap) = container.roadPathfinder.computeUnitSupply(restoredBuildings, restoredUnits, restoredDistricts)
+        val blendedPct = computeCityConquestPercent(ctrl.playerPercent, restoredDistricts)
+        val dnPhase = runCatching { DayNightPhase.valueOf(snap.dayNightPhaseName) }.getOrDefault(DayNightPhase.DAY)
+        val dnDur = if (dnPhase == DayNightPhase.NIGHT) DayNightState.NIGHT_DURATION_SEC else DayNightState.DAY_DURATION_SEC
+        val tileStyle = runCatching { MapTileStyle.valueOf(snap.mapTileStyleName) }.getOrDefault(state.mapTileStyle)
+        val stance = runCatching { SquadStance.valueOf(snap.squadStanceName) }.getOrDefault(SquadStance.ATTACK_MOVE)
+
+        waveSpawnQueue.clear()
+        waveSpawnQueue.addAll(container.waveScalingEngine.buildWaveComposition(snap.waveNumber))
+        spawnedInWave = 0
+        spawnTimerSec = 6f
+        interWaveTimerSec = 0f
+        alertTimerSec = 3.5f
+
+        container.mapTileEngine.prefetchCitySectorTiles(sector, tileStyle)
+        container.soundEngine.play(SfxCue.BUILD_PLACE, 0.55f)
+
+        _uiState.update {
+            it.copy(
+                phase = GameScreenPhase.PLAYING,
+                activeSector = sector,
+                camera = WorldCamera.forSector(sector),
+                mapTileStyle = tileStyle,
+                squadStance = stance,
+                dayNight = DayNightState(
+                    dayNumber = snap.dayNumber,
+                    phase = dnPhase,
+                    phaseElapsedSec = snap.dayNightElapsedSec.coerceIn(0f, dnDur - 1f),
+                    phaseDurationSec = dnDur
+                ),
+                scrap = snap.scrap,
+                fuel = snap.fuel,
+                powerGrid = power,
+                unitSupplyUsed = supUsed,
+                unitSupplyCap = supCap,
+                hasTechLab = restoredBuildings.any { b -> b.blueprint == DeployableBlueprint.TECH_LAB && b.buildProgress >= 1f },
+                primaryHqHp = snap.primaryHqHp,
+                primaryHqMaxHp = snap.primaryHqMaxHp,
+                waveNumber = snap.waveNumber,
+                breathingSecondsRemaining = 6,
+                playerControlPercent = blendedPct,
+                zombieControlPercent = max(0, 100 - blendedPct),
+                hqCount = ctrl.hqCount,
+                maxBuildingSlots = computeMaxSlots(state.wallet, ctrl.hqCount),
+                zombiesEliminated = snap.zombiesEliminated,
+                runScore = snap.runScore,
+                gemsEarnedThisRun = snap.gemsEarnedThisRun,
+                firstTimeConquestBonusAwarded = false,
+                squareHqZones = ctrl.squareHqZones,
+                resourceNodes = evalNodes,
+                districts = restoredDistricts,
+                buildings = restoredBuildings,
+                units = restoredUnits,
+                zombies = emptyList(),
+                projectiles = emptyList(),
+                explosions = emptyList(),
+                selectedBuildingId = null,
+                victoryAchieved = false,
+                bannerAlert = "RESUMED ${sector.name.uppercase()} · DAY ${snap.dayNumber} · ${restoredDistricts.count { d -> d.liberated }}/${restoredDistricts.size} DISTRICTS"
+            )
+        }
+        return true
+    }
+
+    fun prefetchActiveSectorOffline() {
+        val state = _uiState.value
+        val sector = state.activeSector ?: return
+        container.mapTileEngine.prefetchCitySectorTiles(sector, state.mapTileStyle)
+        postAlert("CACHING ${sector.name.uppercase()} MAP TILES FOR OFFLINE PLAY")
+    }
+
+    fun saveAndQuitToTitle() {
+        saveCurrentCampaign(showBanner = false)
+        returnToTitle()
+    }
+
     fun returnToTitle() {
         _uiState.update {
             it.copy(
@@ -389,6 +625,10 @@ class AndroidGameViewModel(
     }
 
     fun togglePause() {
+        val current = _uiState.value.phase
+        if (current == GameScreenPhase.PLAYING) {
+            saveCurrentCampaign(showBanner = false)
+        }
         _uiState.update { curr ->
             val nextPhase = when (curr.phase) {
                 GameScreenPhase.PLAYING -> GameScreenPhase.PAUSED
@@ -1626,31 +1866,42 @@ class AndroidGameViewModel(
 
         val nextScore = state.runScore + killsThisTick * 25 + bonusScoreThisTick +
             (if (gemsEarned > 0) wave * 120 else 0) + (if (victory) 1000 else 0)
+        val isFirstConquest = victory && sector.id !in state.wallet.conqueredCityIds
+        val conquestGemsBonus = if (isFirstConquest) 100 else 0
+        val totalGemsThisTick = gemsEarned + conquestGemsBonus
+        val nextConqueredSet = if (victory) {
+            state.wallet.conqueredCityIds + sector.id
+        } else {
+            state.wallet.conqueredCityIds
+        }
         val updatedWallet = if (
-            gemsEarned > 0 ||
+            totalGemsThisTick > 0 ||
             nextPhase == GameScreenPhase.GAME_OVER ||
             wave > state.wallet.bestWave ||
             nextScore > state.wallet.bestScore
         ) {
             state.wallet.copy(
-                gems = state.wallet.gems + gemsEarned,
+                gems = state.wallet.gems + totalGemsThisTick,
                 bestWave = max(state.wallet.bestWave, wave),
-                bestScore = max(state.wallet.bestScore, nextScore)
+                bestScore = max(state.wallet.bestScore, nextScore),
+                conqueredCityIds = nextConqueredSet
             )
         } else {
             state.wallet
         }
 
-        if (gemsEarned > 0 || nextPhase == GameScreenPhase.GAME_OVER) {
+        if (totalGemsThisTick > 0 || nextPhase == GameScreenPhase.GAME_OVER) {
             persistWalletSnapshot(updatedWallet)
         }
 
         val selectedStillAlive = state.selectedBuildingId?.takeIf { id -> survivingBuildings.any { it.id == id } }
+        val shouldAutoSave = nextPhase == GameScreenPhase.PLAYING && (bonusScoreThisTick > 0 || gemsEarned > 0)
 
         _uiState.update {
             it.copy(
                 phase = nextPhase,
                 victoryAchieved = victory,
+                firstTimeConquestBonusAwarded = it.firstTimeConquestBonusAwarded || isFirstConquest,
                 dayNight = nextDayNight,
                 scrap = it.scrap + scrapEarned,
                 scrapPerSec = refineryScrapRate + nodeScrapRate,
@@ -1671,7 +1922,7 @@ class AndroidGameViewModel(
                 maxBuildingSlots = computeMaxSlots(updatedWallet, ctrl.hqCount),
                 zombiesEliminated = it.zombiesEliminated + killsThisTick,
                 runScore = nextScore,
-                gemsEarnedThisRun = it.gemsEarnedThisRun + gemsEarned,
+                gemsEarnedThisRun = it.gemsEarnedThisRun + totalGemsThisTick,
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = finalNodes,
                 districts = districtsMutable,
@@ -1683,6 +1934,12 @@ class AndroidGameViewModel(
                 explosions = newExplosions.takeLast(45),
                 bannerAlert = nextAlert
             )
+        }
+
+        if (nextPhase == GameScreenPhase.GAME_OVER) {
+            viewModelScope.launch { container.economyRepository.clearSavedCampaign() }
+        } else if (shouldAutoSave) {
+            saveCurrentCampaign(showBanner = false)
         }
     }
 }

@@ -6,12 +6,15 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
 import com.sectorzero.citydefense.presentation.ui.AndroidGameScreen
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameViewModel
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameViewModelFactory
 
 class MainActivity : ComponentActivity() {
+
+    private lateinit var gameViewModel: AndroidGameViewModel
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -24,12 +27,20 @@ class MainActivity : ComponentActivity() {
         }
 
         val appContainer = (application as SectorZeroApp).container
+        gameViewModel = ViewModelProvider(
+            this,
+            AndroidGameViewModelFactory(appContainer)
+        )[AndroidGameViewModel::class.java]
 
         setContent {
-            val gameViewModel: AndroidGameViewModel = viewModel(
-                factory = AndroidGameViewModelFactory(appContainer)
-            )
             AndroidGameScreen(viewModel = gameViewModel)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::gameViewModel.isInitialized) {
+            gameViewModel.saveCurrentCampaign(showBanner = false)
         }
     }
 }

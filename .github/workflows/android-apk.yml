@@ -41,16 +41,28 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Verify APK output
+      - name: Build Release APK (R8 Minify Verification)
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify APK outputs
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          test -f "$APK_PATH"
-          ls -lh "$APK_PATH"
-          sha256sum "$APK_PATH"
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -f "$DEBUG_APK"
+          test -f "$RELEASE_APK"
+          ls -lh "$DEBUG_APK" "$RELEASE_APK"
+          sha256sum "$DEBUG_APK" "$RELEASE_APK"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: TerraDefend-Zombie-City-debug-apk
           path: android_game/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+      - name: Upload Release APK (R8 minified) artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TerraDefend-Zombie-City-release-unsigned-apk
+          path: android_game/app/build/outputs/apk/release/app-release-unsigned.apk
           retention-days: 30

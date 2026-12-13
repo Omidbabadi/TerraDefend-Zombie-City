@@ -5,7 +5,9 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.MapTileStyle
+import com.sectorzero.citydefense.domain.model.MercatorProjection
 import com.sectorzero.citydefense.domain.model.WorldCamera
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,6 +119,29 @@ class NativeMapTileEngine(context: Context) {
         failedTimestamps.clear()
         _diagnostics.update { it.copy(lastError = null) }
         _tileRevision.update { it + 1 }
+    }
+
+    /**
+     * Background pre-caches zoom 15 & 16 tiles covering the entire city sector onto disk
+     * so the player can play smoothly even when switching to offline/airplane mode.
+     */
+    fun prefetchCitySectorTiles(sector: CitySector, style: MapTileStyle) {
+        if (style == MapTileStyle.OFFLINE_GRID) return
+        scope.launch {
+            val zooms = listOf(15.0, 16.0)
+            for (z in zooms) {
+                val cam = WorldCamera(sector.centerLat, sector.centerLng, z)
+                val tiles = MercatorProjection.computeVisibleTiles(
+                    camera = cam,
+                    viewportWidthPx = 1440f,
+                    viewportHeightPx = 1440f,
+                    baseTileSizePx = 512.0
+                ).take(16)
+                for (tile in tiles) {
+                    getOrRequestTile(style, tile.z, tile.x, tile.y)
+                }
+            }
+        }
     }
 
     private fun cacheDecodedTile(key: String, img: ImageBitmap, host: String) {

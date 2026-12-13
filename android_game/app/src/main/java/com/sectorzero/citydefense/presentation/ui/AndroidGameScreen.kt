@@ -280,9 +280,9 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "BEST W${state.wallet.bestWave} · ${state.wallet.gems} GEMS",
+                            text = "CONQUERED ${state.wallet.conqueredCityIds.size}/6 · BEST W${state.wallet.bestWave} · ${state.wallet.gems} GEMS",
                             color = Color(0xFF38BDF8),
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -300,7 +300,25 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             color = Color(0xFFCBD5E1),
                             fontSize = 14.sp
                         )
-                        Spacer(modifier = Modifier.height(20.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
+                        state.savedCampaign?.let { snap ->
+                            Button(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.resumeSavedCampaign()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "RESUME CAMPAIGN · ${snap.sectorName.substringBefore("(").trim()} (D${snap.dayNumber} · ${snap.liberatedCount}/${snap.totalDistricts} DIST)",
+                                    color = Color(0xFF090D16),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -312,7 +330,11 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B))
                             ) {
-                                Text("DEPLOY TO CITY", color = Color(0xFF090D16), fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (state.savedCampaign != null) "NEW CAMPAIGN" else "DEPLOY TO CITY",
+                                    color = Color(0xFF090D16),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                             OutlinedButton(onClick = { viewModel.setCityPickerVisible(true) }) {
                                 Text("CHOOSE CITY", color = Color.White)
@@ -773,6 +795,18 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 Text("MAP STYLE: ${state.mapTileStyle.displayName}", color = Color(0xFF38BDF8))
                             }
                             OutlinedButton(
+                                onClick = { viewModel.prefetchActiveSectorOffline() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("CACHE MAP FOR OFFLINE PLAY", color = Color(0xFF10B981))
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.saveCurrentCampaign(showBanner = true) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("SAVE CAMPAIGN PROGRESS", color = Color(0xFFF59E0B))
+                            }
+                            OutlinedButton(
                                 onClick = { viewModel.setArmoryStoreVisible(true) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -791,10 +825,10 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 Text("RESTART SECTOR", color = Color(0xFFF59E0B))
                             }
                             OutlinedButton(
-                                onClick = { viewModel.returnToTitle() },
+                                onClick = { viewModel.saveAndQuitToTitle() },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("QUIT TO TITLE", color = Color(0xFFEF4444))
+                                Text("SAVE & QUIT TO TITLE", color = Color(0xFFEF4444))
                             }
                         }
                     }
@@ -834,6 +868,14 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             Text("Survived: Day ${state.dayNight.dayNumber} · Wave ${state.waveNumber} (Best: W${state.wallet.bestWave})", color = Color.White, fontSize = 13.sp)
                             Text("Zombies Eliminated: ${state.zombiesEliminated}", color = Color.White, fontSize = 13.sp)
                             Text("Score: ${state.runScore} · Gems Earned: +${state.gemsEarnedThisRun}", color = Color(0xFFF59E0B), fontSize = 13.sp)
+                            if (state.firstTimeConquestBonusAwarded) {
+                                Text(
+                                    text = "★ FIRST-TIME CITY CONQUEST MEDAL (+100 BONUS GEMS)",
+                                    color = Color(0xFF22C55E),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
                             Spacer(modifier = Modifier.height(6.dp))
                             Button(
                                 onClick = { viewModel.startOrRestartGame() },
@@ -926,16 +968,29 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             HorizontalDivider(color = Color(0xFF1E293B))
                         }
 
-                        Text("STARTER & CACHED CITIES", color = Color(0xFF10B981), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("CAMPAIGN & CACHED CITIES (${state.wallet.conqueredCityIds.size} CONQUERED)", color = Color(0xFF10B981), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         state.cachedSectors.forEach { city ->
+                            val isConquered = city.id in state.wallet.conqueredCityIds
                             Button(
                                 enabled = !state.isTracingCityRoads,
                                 onClick = { viewModel.selectCitySector(city) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isConquered) Color(0xFF065F46) else Color(0xFF1E293B)
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(city.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text("${city.city} · ${city.roads.size} Roads · ${city.districts.size} Districts", fontSize = 11.sp)
+                                    Text(
+                                        text = if (isConquered) "★ ${city.name} [CONQUERED]" else city.name,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = "${city.city} · ${city.roads.size} Roads · ${city.districts.size} Districts",
+                                        color = Color(0xFFCBD5E1),
+                                        fontSize = 11.sp
+                                    )
                                 }
                             }
                         }

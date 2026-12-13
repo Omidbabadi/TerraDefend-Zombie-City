@@ -31,6 +31,7 @@ data class CommanderWallet(
     val gems: Int = 250,
     val bestScore: Int = 0,
     val bestWave: Int = 1,
+    val conqueredCityIds: Set<String> = emptySet(),
     val upgrades: List<DefenseUpgrade> = defaultDefenseUpgrades()
 )
 

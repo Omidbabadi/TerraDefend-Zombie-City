@@ -1,5 +1,6 @@
 package com.sectorzero.citydefense.domain.repository
 
+import com.sectorzero.citydefense.domain.model.ActiveCampaignSnapshot
 import com.sectorzero.citydefense.domain.model.CitySearchResult
 import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.CommanderWallet
@@ -20,4 +21,7 @@ interface MapSectorRepository {
 interface EconomyRepository {
     fun observeCommanderWallet(): Flow<CommanderWallet>
     suspend fun saveCommanderWallet(wallet: CommanderWallet)
+    fun observeSavedCampaign(): Flow<ActiveCampaignSnapshot?>
+    suspend fun saveActiveCampaign(snapshot: ActiveCampaignSnapshot)
+    suspend fun clearSavedCampaign()
 }
