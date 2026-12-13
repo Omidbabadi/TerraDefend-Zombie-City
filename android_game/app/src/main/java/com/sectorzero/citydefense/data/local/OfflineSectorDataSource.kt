@@ -11,6 +11,7 @@ import com.sectorzero.citydefense.domain.model.CommanderWallet
 import com.sectorzero.citydefense.domain.model.GeoPoint
 import com.sectorzero.citydefense.domain.model.RealRoadCorridor
 import com.sectorzero.citydefense.domain.model.defaultDefenseUpgrades
+import com.sectorzero.citydefense.domain.usecase.RoadNetworkPathfinder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,7 +34,10 @@ class OfflineSectorDataSource(private val context: Context) {
     private val bestWaveKey = intPreferencesKey("commander_best_wave")
     private val customSectorsKey = stringPreferencesKey("cached_custom_sectors_json")
 
-    private val presetSectors: List<CitySector> = buildPresetSatelliteCities()
+    private val nodeGenerator = RoadNetworkPathfinder()
+    private val presetSectors: List<CitySector> = buildPresetSatelliteCities().map { s ->
+        s.copy(resourceNodes = nodeGenerator.generateResourceNodesForSector(s.id, s.roads))
+    }
 
     fun observeCachedSectors(): Flow<List<CitySector>> {
         return context.commanderDataStore.data.map { prefs ->
@@ -183,8 +187,9 @@ class OfflineSectorDataSource(private val context: Context) {
             projectGpsPolylineToCorridor(id, label, coords, centerLat, centerLng, halfSpanLat)
         }
 
+        val sectorId = "city_${cityName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}_${(centerLat * 100).toInt()}"
         CitySector(
-            id = "city_${cityName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}_${(centerLat * 100).toInt()}",
+            id = sectorId,
             name = "$cityName (Satellite Grid)",
             city = countryOrRegion,
             centerLat = centerLat,
@@ -194,7 +199,8 @@ class OfflineSectorDataSource(private val context: Context) {
             cachedTimestampMs = System.currentTimeMillis(),
             tilePackageSizeKb = 5240,
             threatRating = "REAL OSRM ROAD NETWORK",
-            roads = tracedRoads
+            roads = tracedRoads,
+            resourceNodes = nodeGenerator.generateResourceNodesForSector(sectorId, tracedRoads)
         )
     }
 
@@ -298,9 +304,10 @@ class OfflineSectorDataSource(private val context: Context) {
                         )
                     }
                 }
+                val decodedId = obj.getString("id")
                 add(
                     CitySector(
-                        id = obj.getString("id"),
+                        id = decodedId,
                         name = obj.getString("name"),
                         city = obj.getString("city"),
                         centerLat = obj.getDouble("centerLat"),
@@ -310,7 +317,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         cachedTimestampMs = obj.optLong("cachedTimestampMs", 0L).takeIf { it > 0L },
                         tilePackageSizeKb = obj.optInt("tilePackageSizeKb", 5240),
                         threatRating = obj.optString("threatRating", "CACHED SECTOR"),
-                        roads = roads
+                        roads = roads,
+                        resourceNodes = nodeGenerator.generateResourceNodesForSector(decodedId, roads)
                     )
                 )
             }

@@ -4,8 +4,11 @@ import com.sectorzero.citydefense.domain.model.CitySector
 import com.sectorzero.citydefense.domain.model.DefenseBuilding
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
 import com.sectorzero.citydefense.domain.model.GeoPoint
+import com.sectorzero.citydefense.domain.model.MapResourceNode
 import com.sectorzero.citydefense.domain.model.MilitaryUnit
+import com.sectorzero.citydefense.domain.model.PowerGridStatus
 import com.sectorzero.citydefense.domain.model.RealRoadCorridor
+import com.sectorzero.citydefense.domain.model.ResourceNodeType
 import com.sectorzero.citydefense.domain.model.SquareTerritoryZone
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -31,15 +34,15 @@ data class MapControlSummary(
 
 data class PlacementCheckResult(
     val valid: Boolean,
-    val reason: String
+    val reason: String,
+    val snappedX: Float? = null,
+    val snappedY: Float? = null
 )
 
 class RoadNetworkPathfinder {
 
     /**
      * Projects any normalized city coordinate (px, py) onto the closest point on the real road network.
-     * Used when Soldiers or Heavy Tanks exit an off-road Barracks/Vehicle Factory onto the street,
-     * and when snapping Android touch move orders onto real city roads.
      */
     fun projectPointToNearestRoad(
         px: Float,
@@ -95,10 +98,7 @@ class RoadNetworkPathfinder {
     }
 
     /**
-     * Computes a strict real-road path for a Soldier Squad or Heavy Siege Tank:
-     * 1. Exits the off-road building onto the nearest real road projection point.
-     * 2. Traverses strictly along real city road segments (via central road hub if changing arteries)
-     *    to the closest real-road point near (targetX, targetY).
+     * Computes a strict real-road path for a Soldier Squad, Pyro Squad, or Heavy Siege Tank.
      */
     fun computeRoadNetworkPath(
         startX: Float,
@@ -115,7 +115,6 @@ class RoadNetworkPathfinder {
         val endProj = projectPointToNearestRoad(targetX, targetY, roads)
         val raw = mutableListOf<GeoPoint>()
 
-        // Step 1: Exit off-road building onto nearest real road
         raw.add(GeoPoint(startProj.x, startProj.y))
 
         if (startProj.roadIndex == endProj.roadIndex) {
@@ -156,9 +155,112 @@ class RoadNetworkPathfinder {
     }
 
     /**
+     * Deterministically generates 6 strategic off-road resource nodes (Scrapyards, Fuel Depots,
+     * Power Substations) safely clear of all real road corridors.
+     */
+    fun generateResourceNodesForSector(
+        sectorId: String,
+        roads: List<RealRoadCorridor>
+    ): List<MapResourceNode> {
+        val templates = listOf(
+            Triple(ResourceNodeType.SCRAPYARD, "Central Scrapyard", Pair(0.31f, 0.34f)),
+            Triple(ResourceNodeType.FUEL_DEPOT, "North Fuel Depot", Pair(0.52f, 0.16f)),
+            Triple(ResourceNodeType.SUBSTATION, "East Grid Substation", Pair(0.83f, 0.44f)),
+            Triple(ResourceNodeType.SCRAPYARD, "South Salvage Yard", Pair(0.68f, 0.80f)),
+            Triple(ResourceNodeType.FUEL_DEPOT, "West Refinery Tanks", Pair(0.17f, 0.64f)),
+            Triple(ResourceNodeType.SUBSTATION, "NW Relay Station", Pair(0.20f, 0.21f))
+        )
+
+        return templates.mapIndexed { idx, (type, label, anchor) ->
+            var nx = anchor.first
+            var ny = anchor.second
+            if (roads.isNotEmpty()) {
+                // Nudge away from nearby road asphalt if needed
+                repeat(4) {
+                    val proj = projectPointToNearestRoad(nx, ny, roads)
+                    if (proj.distance < 0.048f) {
+                        val dx = nx - proj.x
+                        val dy = ny - proj.y
+                        val len = hypot(dx, dy).coerceAtLeast(0.001f)
+                        nx = (nx + (dx / len) * 0.045f).coerceIn(0.10f, 0.90f)
+                        ny = (ny + (dy / len) * 0.045f).coerceIn(0.10f, 0.90f)
+                    }
+                }
+            }
+            MapResourceNode(
+                id = "${sectorId}_node_$idx",
+                type = type,
+                label = label,
+                normX = nx,
+                normY = ny
+            )
+        }
+    }
+
+    /**
+     * Updates resource node capture state (inside any Square HQ Zone) and Refinery adjacency bonus.
+     */
+    fun evaluateResourceNodes(
+        nodes: List<MapResourceNode>,
+        hqZones: List<SquareTerritoryZone>,
+        buildings: List<DefenseBuilding>
+    ): List<MapResourceNode> {
+        val refineries = buildings.filter {
+            it.blueprint == DeployableBlueprint.SCRAP_REFINERY && it.buildProgress >= 1f && it.hp > 0f
+        }
+        return nodes.map { node ->
+            val captured = hqZones.any { it.containsSquare(node.normX, node.normY) }
+            val boosted = captured &&
+                (node.type == ResourceNodeType.SCRAPYARD || node.type == ResourceNodeType.FUEL_DEPOT) &&
+                refineries.any { hypot(it.normX - node.normX, it.normY - node.normY) <= 0.13f }
+            node.copy(captured = captured, boostedByRefinery = boosted)
+        }
+    }
+
+    /**
+     * Computes live base Power Grid production vs consumption.
+     * Primary HQ provides +12 base power; Power Generators, Forward HQs, and captured Substations add more.
+     */
+    fun computePowerGrid(
+        buildings: List<DefenseBuilding>,
+        nodes: List<MapResourceNode>
+    ): PowerGridStatus {
+        var produced = 12 // Primary HQ reactor
+        var consumed = 0
+
+        for (b in buildings) {
+            if (b.hp <= 0f) continue
+            val delta = b.effectivePowerDelta()
+            if (delta > 0) {
+                if (b.buildProgress >= 1f) produced += delta
+            } else if (delta < 0) {
+                consumed += abs(delta)
+            }
+        }
+        for (n in nodes) {
+            if (n.captured && n.type == ResourceNodeType.SUBSTATION) {
+                produced += n.type.powerBonus
+            }
+        }
+        return PowerGridStatus(produced = produced, consumed = consumed)
+    }
+
+    /**
+     * Computes (usedSupply, supplyCap) for player military units.
+     */
+    fun computeUnitSupply(
+        buildings: List<DefenseBuilding>,
+        units: List<MilitaryUnit>
+    ): Pair<Int, Int> {
+        val cap = 6 + buildings
+            .filter { it.hp > 0f && it.buildProgress >= 1f }
+            .sumOf { it.blueprint.supplyBonus }
+        val used = units.filter { it.hp > 0f }.sumOf { it.unitType.supplyCost }
+        return Pair(used, cap)
+    }
+
+    /**
      * Returns all active Player-Controlled SQUARE HQ territory zones.
-     * Only Primary HQ and Forward HQ Bases expand city map control; Heavy Fortresses project
-     * square defensive combat zones without expanding territory percentage.
      */
     fun getPlayerSquareHqZones(
         buildings: List<DefenseBuilding>,
@@ -232,8 +334,9 @@ class RoadNetworkPathfinder {
     }
 
     /**
-     * Validates off-road building placement inside Square HQ Player-Controlled Area (or near
-     * friendly Soldiers/Tanks marching along real roads).
+     * Validates building placement:
+     * - ROAD_BARRICADE requires road placement and snaps onto the road asphalt.
+     * - All other static buildings require off-road placement inside Square HQ zones or near friendly units.
      */
     fun validateOffRoadBuildingPlacement(
         normX: Float,
@@ -244,13 +347,15 @@ class RoadNetworkPathfinder {
         units: List<MilitaryUnit>,
         maxBuildingSlots: Int
     ): PlacementCheckResult {
+        val nonBarricadeCount = buildings.count { !it.blueprint.requiresRoadPlacement }
         if (blueprint != DeployableBlueprint.FORWARD_HQ_BASE &&
             blueprint != DeployableBlueprint.ORBITAL_AIRSTRIKE &&
-            buildings.size >= maxBuildingSlots
+            !blueprint.requiresRoadPlacement &&
+            nonBarricadeCount >= maxBuildingSlots
         ) {
             return PlacementCheckResult(
                 valid = false,
-                reason = "POWER GRID FULL (${buildings.size}/$maxBuildingSlots) · BUILD FORWARD HQ"
+                reason = "BASE SLOTS FULL ($nonBarricadeCount/$maxBuildingSlots) · BUILD FORWARD HQ"
             )
         }
 
@@ -262,6 +367,7 @@ class RoadNetworkPathfinder {
         val expansionReach = when (blueprint) {
             DeployableBlueprint.FORWARD_HQ_BASE -> 0.16f
             DeployableBlueprint.HEAVY_FORTRESS -> 0.10f
+            DeployableBlueprint.ROAD_BARRICADE -> 0.12f
             else -> 0f
         }
         val insideSquareHq = hqSquares.any {
@@ -269,7 +375,8 @@ class RoadNetworkPathfinder {
         }
         val unitVanguardSpan = if (
             blueprint == DeployableBlueprint.FORWARD_HQ_BASE ||
-            blueprint == DeployableBlueprint.HEAVY_FORTRESS
+            blueprint == DeployableBlueprint.HEAVY_FORTRESS ||
+            blueprint == DeployableBlueprint.ROAD_BARRICADE
         ) 0.18f else 0.12f
         val nearRoadUnit = units.any {
             max(abs(normX - it.normX), abs(normY - it.normY)) <= unitVanguardSpan
@@ -282,28 +389,51 @@ class RoadNetworkPathfinder {
             )
         }
 
-        if (hypot(normX - 0.5f, normY - 0.5f) < 0.062f) {
+        val nearestRoad = projectPointToNearestRoad(normX, normY, sector.roads)
+        val targetX: Float
+        val targetY: Float
+
+        if (blueprint.requiresRoadPlacement) {
+            if (sector.roads.isEmpty() || nearestRoad.distance > 0.052f) {
+                return PlacementCheckResult(
+                    valid = false,
+                    reason = "PLACE BARRICADE DIRECTLY ON A ROAD"
+                )
+            }
+            targetX = nearestRoad.x
+            targetY = nearestRoad.y
+        } else {
+            if (nearestRoad.distance < 0.028f) {
+                return PlacementCheckResult(
+                    valid = false,
+                    reason = "BLOCKED: REAL ROAD ASPHALT (BUILD OUTSIDE ROADS)"
+                )
+            }
+            targetX = normX
+            targetY = normY
+        }
+
+        if (hypot(targetX - 0.5f, targetY - 0.5f) < 0.062f) {
             return PlacementCheckResult(false, "BLOCKED: PRIMARY HQ BUNKER")
         }
 
-        val nearestRoad = projectPointToNearestRoad(normX, normY, sector.roads)
-        if (nearestRoad.distance < 0.028f) {
-            return PlacementCheckResult(
-                valid = false,
-                reason = "BLOCKED: REAL ROAD ASPHALT (BUILD OUTSIDE ROADS)"
-            )
-        }
-
         for (existing in buildings) {
-            val minSpacing = if (
+            val minSpacing = when {
                 blueprint == DeployableBlueprint.FORWARD_HQ_BASE &&
-                existing.blueprint == DeployableBlueprint.FORWARD_HQ_BASE
-            ) 0.16f else 0.056f
-            if (hypot(normX - existing.normX, normY - existing.normY) < minSpacing) {
+                    existing.blueprint == DeployableBlueprint.FORWARD_HQ_BASE -> 0.16f
+                blueprint.requiresRoadPlacement && existing.blueprint.requiresRoadPlacement -> 0.044f
+                else -> 0.054f
+            }
+            if (hypot(targetX - existing.normX, targetY - existing.normY) < minSpacing) {
                 return PlacementCheckResult(false, "BLOCKED: TOO CLOSE TO BUILDING")
             }
         }
 
-        return PlacementCheckResult(true, "OFF-ROAD BUILDING SITE CLEAR")
+        return PlacementCheckResult(
+            valid = true,
+            reason = if (blueprint.requiresRoadPlacement) "ROAD CHOKEPOINT LOCKED" else "OFF-ROAD BUILDING SITE CLEAR",
+            snappedX = targetX,
+            snappedY = targetY
+        )
     }
 }

@@ -34,6 +34,40 @@ data class SquareTerritoryZone(
     }
 }
 
+enum class ResourceNodeType(
+    val displayName: String,
+    val shortLabel: String,
+    val baseYieldPerSec: Float,
+    val powerBonus: Int = 0
+) {
+    SCRAPYARD(
+        displayName = "Abandoned Scrapyard",
+        shortLabel = "SCRAP",
+        baseYieldPerSec = 7f
+    ),
+    FUEL_DEPOT(
+        displayName = "Fuel Depot",
+        shortLabel = "FUEL",
+        baseYieldPerSec = 4f
+    ),
+    SUBSTATION(
+        displayName = "Power Substation",
+        shortLabel = "POWER",
+        baseYieldPerSec = 0f,
+        powerBonus = 12
+    )
+}
+
+data class MapResourceNode(
+    val id: String,
+    val type: ResourceNodeType,
+    val label: String,
+    val normX: Float,
+    val normY: Float,
+    val captured: Boolean = false,
+    val boostedByRefinery: Boolean = false
+)
+
 data class CitySearchResult(
     val placeId: String,
     val name: String,
@@ -53,7 +87,8 @@ data class CitySector(
     val cachedTimestampMs: Long? = null,
     val tilePackageSizeKb: Int = 6420,
     val threatRating: String,
-    val roads: List<RealRoadCorridor>
+    val roads: List<RealRoadCorridor>,
+    val resourceNodes: List<MapResourceNode> = emptyList()
 ) {
     companion object {
         const val DEFAULT_HALF_SPAN_LAT = 0.0065

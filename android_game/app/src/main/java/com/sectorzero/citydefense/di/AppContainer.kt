@@ -1,6 +1,7 @@
 package com.sectorzero.citydefense.di
 
 import android.content.Context
+import com.sectorzero.citydefense.data.audio.TacticalSoundEngine
 import com.sectorzero.citydefense.data.local.OfflineSectorDataSource
 import com.sectorzero.citydefense.data.repository.EconomyRepositoryImpl
 import com.sectorzero.citydefense.data.repository.MapSectorRepositoryImpl
@@ -17,4 +18,5 @@ class AppContainer(context: Context) {
 
     val roadPathfinder = RoadNetworkPathfinder()
     val waveScalingEngine = WaveScalingEngine()
+    val soundEngine = TacticalSoundEngine(context)
 }

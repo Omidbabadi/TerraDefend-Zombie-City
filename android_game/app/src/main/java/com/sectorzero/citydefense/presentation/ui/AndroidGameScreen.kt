@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -86,7 +86,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                 modifier = Modifier.fillMaxSize()
             )
 
-            // 2. 60 FPS Geo-Aligned Tactical Canvas Overlay (Pan, Pinch-Zoom, Tap Build, Long-Press Command)
+            // 2. 60 FPS Geo-Aligned Tactical Canvas Overlay
             TacticalBattleCanvas(
                 state = state,
                 cityBounds = cityBounds,
@@ -151,7 +151,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Build your off-road base on real satellite cities, gather Scrap, train real-road squads, and conquer 100% of the city.",
+                            text = "Build bases on real satellite cities, capture Scrapyards, Fuel Depots & Substations, barricade roads, and conquer 100% of the city.",
                             color = Color(0xFFCBD5E1),
                             fontSize = 14.sp
                         )
@@ -179,47 +179,35 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                     }
 
                     Text(
-                        text = "Drag to Pan · Pinch to Zoom · Tap Off-Road to Build · Long-Press to Command Squads",
+                        text = "Drag to Pan · Pinch to Zoom · Barricade Roads · Capture Resource Nodes",
                         color = Color(0xFF94A3B8),
                         fontSize = 12.sp
                     )
                 }
             } else {
-                // 4. Active Tactical HUD (Top Bar + Inspector + Bottom 4-Tab Dock)
+                // 4. Active Tactical HUD (2-Row Status Bar + Inspector + Bottom 4-Tab Dock)
                 Column(
                     modifier = Modifier.fillMaxSize().padding(10.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     // Top Tactical Status Bar
                     Surface(
-                        color = Color(0xE6090D16),
+                        color = Color(0xEB090D16),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
                                     text = "HQ ${state.primaryHqHp.roundToInt()} · ${state.playerControlPercent}% CITY",
                                     color = Color(0xFF10B981),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Text(
-                                    text = "${state.scrap} SCRAP (+${state.scrapPerSec.roundToInt()}/s) · ${state.wallet.gems} GEMS",
-                                    color = Color(0xFFF59E0B),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
                                 Text(
                                     text = if (state.breathingSecondsRemaining > 0) {
                                         "W${state.waveNumber} · ${state.breathingSecondsRemaining}s"
@@ -230,26 +218,83 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                IconButton(
-                                    onClick = { viewModel.recenterCameraOnHq() },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Home,
-                                        contentDescription = "Recenter HQ",
-                                        tint = Color(0xFF38BDF8)
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(
+                                        onClick = { viewModel.toggleSoundMuted() },
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Text(
+                                            text = if (state.isSoundMuted) "MUTE" else "SFX",
+                                            color = if (state.isSoundMuted) Color(0xFF94A3B8) else Color(0xFF10B981),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.recenterCameraOnHq() },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Home,
+                                            contentDescription = "Recenter HQ",
+                                            tint = Color(0xFF38BDF8)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.togglePause() },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Menu,
+                                            contentDescription = "Pause Menu",
+                                            tint = Color.White
+                                        )
+                                    }
                                 }
-                                IconButton(
-                                    onClick = { viewModel.togglePause() },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Menu,
-                                        contentDescription = "Pause Menu",
-                                        tint = Color.White
-                                    )
-                                }
+                            }
+
+                            // 3-Resource + Supply Strip
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "SCRAP ${state.scrap} (+${state.scrapPerSec.roundToInt()}/s)",
+                                    color = Color(0xFFF59E0B),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "FUEL ${state.fuel} (+${"%.1f".format(state.fuelPerSec)}/s)",
+                                    color = Color(0xFF06B6D4),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (state.powerGrid.isLowPower) {
+                                        "LOW PWR ${state.powerGrid.consumed}/${state.powerGrid.produced}"
+                                    } else {
+                                        "PWR ${state.powerGrid.consumed}/${state.powerGrid.produced}"
+                                    },
+                                    color = if (state.powerGrid.isLowPower) Color(0xFFEF4444) else Color(0xFFFDE047),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "SUP ${state.unitSupplyUsed}/${state.unitSupplyCap}",
+                                    color = Color(0xFF34D399),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${state.wallet.gems} GEMS",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
@@ -272,10 +317,15 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
 
                     // Bottom Stack: Selected Building Inspector + Mode Switcher + 4-Tab Dock
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        // Selected Building Inspector Card
                         state.selectedBuilding?.let { b ->
                             val repairCost = viewModel.getSelectedBuildingRepairCost()
                             val salvageRefund = (b.blueprint.flatCostScrap * 0.6f * b.level).roundToInt()
+                            val pwrDelta = b.effectivePowerDelta()
+                            val pwrText = when {
+                                pwrDelta > 0 -> "+$pwrDelta PWR"
+                                pwrDelta < 0 -> "$pwrDelta PWR"
+                                else -> "0 PWR"
+                            }
                             Surface(
                                 color = Color(0xF20F172A),
                                 shape = RoundedCornerShape(12.dp),
@@ -288,14 +338,14 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "${b.blueprint.displayName} · LV.${b.level}/5 · HP ${b.hp.roundToInt()}/${b.maxHp.roundToInt()}",
+                                            text = "${b.blueprint.displayName} · LV.${b.level}/5 · HP ${b.hp.roundToInt()}/${b.maxHp.roundToInt()} · $pwrText",
                                             color = Color.White,
-                                            fontSize = 12.sp,
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         IconButton(
                                             onClick = { viewModel.deselectBuilding() },
-                                            modifier = Modifier.size(28.dp)
+                                            modifier = Modifier.size(26.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
@@ -317,7 +367,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                             }
                                         ) {
                                             Text(
-                                                if (b.level < 5) "UPGRADE (${b.upgradeCostScrap})" else "MAX LVL",
+                                                if (b.level < 5) "UPGRADE (${b.upgradeCostScrap}S)" else "MAX LVL",
                                                 fontSize = 11.sp
                                             )
                                         }
@@ -326,13 +376,13 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                                 enabled = state.scrap >= repairCost,
                                                 onClick = { viewModel.repairSelectedBuilding() }
                                             ) {
-                                                Text("REPAIR ($repairCost)", fontSize = 11.sp, color = Color(0xFF38BDF8))
+                                                Text("REPAIR (${repairCost}S)", fontSize = 11.sp, color = Color(0xFF38BDF8))
                                             }
                                         }
                                         OutlinedButton(
                                             onClick = { viewModel.salvageSelectedBuilding() }
                                         ) {
-                                            Text("SALVAGE (+$salvageRefund)", fontSize = 11.sp, color = Color(0xFFEF4444))
+                                            Text("SALVAGE (+${salvageRefund}S)", fontSize = 11.sp, color = Color(0xFFEF4444))
                                         }
                                     }
                                 }
@@ -345,11 +395,12 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val baseBuildingsCount = state.buildings.count { !it.blueprint.requiresRoadPlacement }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 FilterChip(
                                     selected = state.touchActionMode == AndroidTouchActionMode.BUILD_OR_INSPECT,
                                     onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.BUILD_OR_INSPECT) },
-                                    label = { Text("BUILD (${state.buildings.size}/${state.maxBuildingSlots})", fontSize = 11.sp) }
+                                    label = { Text("BUILD ($baseBuildingsCount/${state.maxBuildingSlots})", fontSize = 11.sp) }
                                 )
                                 FilterChip(
                                     selected = state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
@@ -358,7 +409,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 )
                             }
                             OutlinedButton(onClick = { viewModel.callWaveEarly() }) {
-                                Text("WAVE +25", fontSize = 11.sp)
+                                Text("WAVE +25S", fontSize = 11.sp)
                             }
                         }
 
@@ -390,11 +441,20 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 ) {
                                     if (state.activeDockTab == DockTabCategory.UNITS) {
                                         TrainableUnitType.entries.forEach { unitType ->
-                                            val unlocked = state.buildings.any {
+                                            val hasProducer = state.buildings.any {
                                                 it.blueprint == unitType.requiredBuilding && it.buildProgress >= 1f
                                             }
+                                            val techOk = !unitType.requiresTechLab || state.hasTechLab
+                                            val unlocked = hasProducer && techOk
+                                            val hasSupply = state.unitSupplyUsed + unitType.supplyCost <= state.unitSupplyCap
+                                            val canAfford = state.scrap >= unitType.costScrap && state.fuel >= unitType.costFuel
+                                            val costTag = if (unitType.costFuel > 0) {
+                                                "${unitType.costScrap}S ${unitType.costFuel}F"
+                                            } else {
+                                                "${unitType.costScrap}S"
+                                            }
                                             Button(
-                                                enabled = unlocked && state.scrap >= unitType.costScrap,
+                                                enabled = unlocked && hasSupply && canAfford,
                                                 onClick = {
                                                     if (viewModel.trainUnit(unitType)) {
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -402,10 +462,10 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                                 }
                                             ) {
                                                 Text(
-                                                    if (unlocked) {
-                                                        "TRAIN ${unitType.displayName} (${unitType.costScrap})"
-                                                    } else {
-                                                        "NEED ${unitType.requiredBuilding.displayName}"
+                                                    when {
+                                                        !hasProducer -> "NEED ${unitType.requiredBuilding.displayName}"
+                                                        !techOk -> "NEED TECH LAB"
+                                                        else -> "${unitType.displayName} ($costTag · ${unitType.supplyCost}SUP)"
                                                     },
                                                     fontSize = 11.sp
                                                 )
@@ -415,11 +475,16 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                         DeployableBlueprint.entries
                                             .filter { it.tab == state.activeDockTab }
                                             .forEach { bp ->
+                                                val costLabel = if (bp.costFuel > 0) {
+                                                    "${bp.flatCostScrap}S ${bp.costFuel}F"
+                                                } else {
+                                                    "${bp.flatCostScrap}S"
+                                                }
                                                 FilterChip(
                                                     selected = state.selectedBlueprint == bp,
                                                     onClick = { viewModel.selectBlueprint(bp) },
                                                     label = {
-                                                        Text("${bp.displayName} · ${bp.flatCostScrap}", fontSize = 11.sp)
+                                                        Text("${bp.displayName} · $costLabel", fontSize = 11.sp)
                                                     }
                                                 )
                                             }
@@ -628,7 +693,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     Text(city.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text("${city.city} · ${city.roads.size} Real Roads", fontSize = 11.sp)
+                                    Text("${city.city} · ${city.roads.size} Real Roads · ${city.resourceNodes.size} Resource Nodes", fontSize = 11.sp)
                                 }
                             }
                         }
