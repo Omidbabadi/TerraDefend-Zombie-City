@@ -144,7 +144,8 @@ class StreetGraphAndEventsTest {
             maxBuildingSlots = 8
         )
         assertTrue(checkpointOnRoad.valid)
-        assertEquals(0.50f, checkpointOnRoad.snappedX, 0.005f)
+        assertEquals(0.50f, checkpointOnRoad.snappedX ?: -1f, 0.005f)
+        assertTrue(checkpointOnRoad.snappedAngleRad != null)
     }
 
     @Test
