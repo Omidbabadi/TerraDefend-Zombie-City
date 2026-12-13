@@ -14,6 +14,7 @@ import com.sectorzero.citydefense.domain.model.ResourceNodeType
 import com.sectorzero.citydefense.domain.model.SquareTerritoryZone
 import com.sectorzero.citydefense.domain.model.ZombieHive
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -25,7 +26,8 @@ data class RoadProjection(
     val roadIndex: Int,
     val segmentIndex: Int,
     val segmentT: Float,
-    val distance: Float
+    val distance: Float,
+    val roadAngleRad: Float = 0f
 )
 
 data class MapControlSummary(
@@ -39,7 +41,8 @@ data class PlacementCheckResult(
     val valid: Boolean,
     val reason: String,
     val snappedX: Float? = null,
-    val snappedY: Float? = null
+    val snappedY: Float? = null,
+    val snappedAngleRad: Float = 0f
 )
 
 class RoadNetworkPathfinder {
@@ -62,6 +65,7 @@ class RoadNetworkPathfinder {
         var bestSegIdx = 0
         var bestT = 0f
         var bestDist = Float.MAX_VALUE
+        var bestAngle = 0f
 
         roads.forEachIndexed { rIdx, road ->
             val pts = road.waypoints
@@ -86,6 +90,7 @@ class RoadNetworkPathfinder {
                     bestRoadIdx = rIdx
                     bestSegIdx = sIdx
                     bestT = t
+                    bestAngle = atan2(dy, dx)
                 }
             }
         }
@@ -96,7 +101,8 @@ class RoadNetworkPathfinder {
             roadIndex = bestRoadIdx,
             segmentIndex = bestSegIdx,
             segmentT = bestT,
-            distance = bestDist
+            distance = bestDist,
+            roadAngleRad = bestAngle
         )
     }
 
@@ -439,7 +445,9 @@ class RoadNetworkPathfinder {
         val expansionReach = when (blueprint) {
             DeployableBlueprint.FORWARD_HQ_BASE -> 0.16f
             DeployableBlueprint.HEAVY_FORTRESS -> 0.10f
-            DeployableBlueprint.ROAD_BARRICADE -> 0.12f
+            DeployableBlueprint.ROAD_BARRICADE,
+            DeployableBlueprint.ROAD_MINEFIELD,
+            DeployableBlueprint.ROAD_CHECKPOINT -> 0.14f
             else -> 0f
         }
         val insideSquareHq = hqSquares.any {
@@ -448,7 +456,7 @@ class RoadNetworkPathfinder {
         val unitVanguardSpan = if (
             blueprint == DeployableBlueprint.FORWARD_HQ_BASE ||
             blueprint == DeployableBlueprint.HEAVY_FORTRESS ||
-            blueprint == DeployableBlueprint.ROAD_BARRICADE
+            blueprint.requiresRoadPlacement
         ) 0.18f else 0.12f
         val nearRoadUnit = units.any {
             max(abs(normX - it.normX), abs(normY - it.normY)) <= unitVanguardSpan
@@ -466,19 +474,19 @@ class RoadNetworkPathfinder {
         val targetY: Float
 
         if (blueprint.requiresRoadPlacement) {
-            if (sector.roads.isEmpty() || nearestRoad.distance > 0.052f) {
+            if (sector.roads.isEmpty() || nearestRoad.distance > 0.048f) {
                 return PlacementCheckResult(
                     valid = false,
-                    reason = "PLACE BARRICADE DIRECTLY ON A ROAD"
+                    reason = "ROAD BLOCKAGES MUST BE PLACED DIRECTLY ON A ROAD"
                 )
             }
             targetX = nearestRoad.x
             targetY = nearestRoad.y
         } else {
-            if (nearestRoad.distance < 0.028f) {
+            if (nearestRoad.distance < 0.026f) {
                 return PlacementCheckResult(
                     valid = false,
-                    reason = "BLOCKED: REAL ROAD ASPHALT (BUILD OUTSIDE ROADS)"
+                    reason = "ROAD FORBIDDEN: ONLY BLOCKAGES ALLOWED ON ROADS"
                 )
             }
             targetX = normX
@@ -493,8 +501,8 @@ class RoadNetworkPathfinder {
             val minSpacing = when {
                 blueprint == DeployableBlueprint.FORWARD_HQ_BASE &&
                     existing.blueprint == DeployableBlueprint.FORWARD_HQ_BASE -> 0.16f
-                blueprint.requiresRoadPlacement && existing.blueprint.requiresRoadPlacement -> 0.044f
-                else -> 0.054f
+                blueprint.requiresRoadPlacement && existing.blueprint.requiresRoadPlacement -> 0.040f
+                else -> 0.052f
             }
             if (hypot(targetX - existing.normX, targetY - existing.normY) < minSpacing) {
                 return PlacementCheckResult(false, "BLOCKED: TOO CLOSE TO BUILDING")
@@ -505,7 +513,8 @@ class RoadNetworkPathfinder {
             valid = true,
             reason = if (blueprint.requiresRoadPlacement) "ROAD CHOKEPOINT LOCKED" else "OFF-ROAD BUILDING SITE CLEAR",
             snappedX = targetX,
-            snappedY = targetY
+            snappedY = targetY,
+            snappedAngleRad = if (blueprint.requiresRoadPlacement) nearestRoad.roadAngleRad else 0f
         )
     }
 }

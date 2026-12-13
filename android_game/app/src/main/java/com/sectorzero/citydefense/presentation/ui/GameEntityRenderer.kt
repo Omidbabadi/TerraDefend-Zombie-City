@@ -12,6 +12,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import com.sectorzero.citydefense.domain.model.DefenseBuilding
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
+import com.sectorzero.citydefense.domain.model.MapEventEntity
+import com.sectorzero.citydefense.domain.model.MapEventType
 import com.sectorzero.citydefense.domain.model.MapResourceNode
 import com.sectorzero.citydefense.domain.model.MilitaryUnit
 import com.sectorzero.citydefense.domain.model.ResourceNodeType
@@ -136,7 +138,9 @@ object GameEntityRenderer {
         animTimeSec: Float
     ) {
         val baseRadius = when (b.blueprint) {
+            DeployableBlueprint.ROAD_MINEFIELD -> 11.5f
             DeployableBlueprint.ROAD_BARRICADE -> 13f
+            DeployableBlueprint.ROAD_CHECKPOINT -> 14.5f
             DeployableBlueprint.FORWARD_HQ_BASE, DeployableBlueprint.HEAVY_FORTRESS -> 19f
             DeployableBlueprint.VEHICLE_FACTORY, DeployableBlueprint.INFANTRY_BARRACKS -> 17f
             else -> 15f
@@ -171,6 +175,7 @@ object GameEntityRenderer {
             cy = by,
             radius = baseRadius,
             turretAngleRad = b.turretAngleRad,
+            roadAngleRad = if (b.blueprint.requiresRoadPlacement) b.roadAngleRad else null,
             animTimeSec = animTimeSec,
             isOperational = b.buildProgress >= 1f
         )
@@ -235,41 +240,124 @@ object GameEntityRenderer {
         cy: Float,
         radius: Float,
         turretAngleRad: Float = -0.6f,
+        roadAngleRad: Float? = null,
         animTimeSec: Float = 0f,
         isOperational: Boolean = true
     ) {
         val s = radius / 15f
+        val roadBarrierDeg = if (roadAngleRad != null) radToDeg(roadAngleRad) + 90f else 0f
         when (blueprint) {
             DeployableBlueprint.ROAD_BARRICADE -> {
-                // Heavy steel roadblock with diagonal yellow/black hazard chevrons & sandbags
-                val w = radius * 2.2f
-                val h = radius * 1.15f
-                drawRoundRect(
-                    color = Color(0xFF1E293B),
-                    topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
-                    size = Size(w, h),
-                    cornerRadius = CornerRadius(3f * s, 3f * s)
-                )
-                drawRoundRect(
-                    color = Color(0xFFFACC15),
-                    topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
-                    size = Size(w, h),
-                    cornerRadius = CornerRadius(3f * s, 3f * s),
-                    style = Stroke(width = 2.2f * s)
-                )
-                // Diagonal hazard stripes
-                for (i in -1..1) {
-                    val ox = cx + i * (w * 0.26f)
+                // Heavy steel roadblock aligned across the real street with diagonal hazard chevrons
+                rotate(degrees = roadBarrierDeg, pivot = Offset(cx, cy)) {
+                    val w = radius * 2.2f
+                    val h = radius * 1.15f
+                    drawRoundRect(
+                        color = Color(0xFF1E293B),
+                        topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(3f * s, 3f * s)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFFFACC15),
+                        topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(3f * s, 3f * s),
+                        style = Stroke(width = 2.2f * s)
+                    )
+                    for (i in -1..1) {
+                        val ox = cx + i * (w * 0.26f)
+                        drawLine(
+                            color = Color(0xFFFACC15),
+                            start = Offset(ox - 3.5f * s, cy - h * 0.42f),
+                            end = Offset(ox + 3.5f * s, cy + h * 0.42f),
+                            strokeWidth = 3f * s
+                        )
+                    }
+                    drawCircle(color = Color(0xFF78716C), radius = 3.5f * s, center = Offset(cx - w * 0.48f, cy))
+                    drawCircle(color = Color(0xFF78716C), radius = 3.5f * s, center = Offset(cx + w * 0.48f, cy))
+                }
+            }
+
+            DeployableBlueprint.ROAD_MINEFIELD -> {
+                // Buried C4 ambush mine strip aligned across the road with blinking armed LEDs
+                rotate(degrees = roadBarrierDeg, pivot = Offset(cx, cy)) {
+                    val w = radius * 2.1f
+                    val h = radius * 1.05f
+                    drawRoundRect(
+                        color = Color(0xAA292524),
+                        topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(3f * s, 3f * s)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFFF97316),
+                        topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(3f * s, 3f * s),
+                        style = Stroke(width = 1.6f * s)
+                    )
+                    val ledAlpha = if (isOperational) 0.45f + 0.55f * ((sin(animTimeSec * 7.5f) + 1f) * 0.5f) else 0.25f
+                    for (i in -1..1) {
+                        val mx = cx + i * (w * 0.30f)
+                        drawCircle(color = Color(0xFF475569), radius = 4.2f * s, center = Offset(mx, cy))
+                        drawCircle(color = Color(0xFF0F172A), radius = 2.6f * s, center = Offset(mx, cy))
+                        drawCircle(color = Color(0xFFEF4444).copy(alpha = ledAlpha), radius = 1.8f * s, center = Offset(mx, cy))
+                    }
+                }
+            }
+
+            DeployableBlueprint.ROAD_CHECKPOINT -> {
+                // Armored roadblock bunker across the street + rotating roof MG turret
+                rotate(degrees = roadBarrierDeg, pivot = Offset(cx, cy)) {
+                    val w = radius * 2.25f
+                    val h = radius * 1.35f
+                    drawRoundRect(
+                        color = Color(0xFF1E293B),
+                        topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(3.5f * s, 3.5f * s)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFF38BDF8),
+                        topLeft = Offset(cx - w * 0.5f, cy - h * 0.5f),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(3.5f * s, 3.5f * s),
+                        style = Stroke(width = 2.2f * s)
+                    )
+                    // Wing caution bars
                     drawLine(
                         color = Color(0xFFFACC15),
-                        start = Offset(ox - 3.5f * s, cy - h * 0.42f),
-                        end = Offset(ox + 3.5f * s, cy + h * 0.42f),
-                        strokeWidth = 3f * s
+                        start = Offset(cx - w * 0.42f, cy - h * 0.35f),
+                        end = Offset(cx - w * 0.42f, cy + h * 0.35f),
+                        strokeWidth = 2.4f * s
+                    )
+                    drawLine(
+                        color = Color(0xFFFACC15),
+                        start = Offset(cx + w * 0.42f, cy - h * 0.35f),
+                        end = Offset(cx + w * 0.42f, cy + h * 0.35f),
+                        strokeWidth = 2.4f * s
                     )
                 }
-                // Reinforced sandbag end-caps
-                drawCircle(color = Color(0xFF78716C), radius = 3.5f * s, center = Offset(cx - w * 0.48f, cy))
-                drawCircle(color = Color(0xFF78716C), radius = 3.5f * s, center = Offset(cx + w * 0.48f, cy))
+                // Roof MG cupola rotating toward incoming zombies
+                drawCircle(color = Color(0xFF0F172A), radius = 6.2f * s, center = Offset(cx, cy))
+                rotate(degrees = radToDeg(turretAngleRad), pivot = Offset(cx, cy)) {
+                    drawLine(
+                        color = Color(0xFF38BDF8),
+                        start = Offset(cx + 2f * s, cy - 2f * s),
+                        end = Offset(cx + 15.5f * s, cy - 2f * s),
+                        strokeWidth = 2.2f * s,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color(0xFF38BDF8),
+                        start = Offset(cx + 2f * s, cy + 2f * s),
+                        end = Offset(cx + 15.5f * s, cy + 2f * s),
+                        strokeWidth = 2.2f * s,
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(color = Color(0xFF7DD3FC), radius = 2.6f * s, center = Offset(cx, cy))
+                }
             }
 
             DeployableBlueprint.ROTARY_TURRET -> {
@@ -577,7 +665,11 @@ object GameEntityRenderer {
         val unitScale = scale * 1.05f
         // Selection aura ring
         if (u.selected) {
-            val selR = if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) 17f else 13.5f
+            val selR = when (u.unitType) {
+                TrainableUnitType.HEAVY_SIEGE_TANK -> 17f
+                TrainableUnitType.RECON_HUMVEE -> 14.5f
+                else -> 13.5f
+            }
             drawCircle(
                 color = Color(0x3334D399),
                 radius = selR * unitScale,
@@ -600,10 +692,32 @@ object GameEntityRenderer {
             animTimeSec = animTimeSec + (u.id % 7) * 0.5f
         )
 
+        // Golden veterancy rank chevrons/stars above veteran units (★ to ★★★)
+        val vetRank = u.veteranRank
+        if (vetRank > 0) {
+            val starSpacing = 6.2f * unitScale
+            val startX = ux - ((vetRank - 1) * starSpacing) * 0.5f
+            val starY = uy + (if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) 14.5f else 12.5f) * unitScale
+            for (i in 0 until vetRank) {
+                val sx = startX + i * starSpacing
+                val starPoly = buildRegularPolygon(sx, starY, 3.1f * unitScale, 4, 0f)
+                drawPath(starPoly, color = Color(0xFFFACC15))
+                drawPath(starPoly, color = Color(0xFF78350F), style = Stroke(width = 0.8f * unitScale))
+            }
+        }
+
         if (u.hp < u.maxHp) {
             val ratio = (u.hp / u.maxHp.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            val barW = (if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) 26f else 20f) * unitScale
-            val topOff = (if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) 17f else 14f) * unitScale
+            val barW = when (u.unitType) {
+                TrainableUnitType.HEAVY_SIEGE_TANK -> 26f
+                TrainableUnitType.RECON_HUMVEE -> 22f
+                else -> 20f
+            } * unitScale
+            val topOff = when (u.unitType) {
+                TrainableUnitType.HEAVY_SIEGE_TANK -> 17f
+                TrainableUnitType.RECON_HUMVEE -> 15f
+                else -> 14f
+            } * unitScale
             drawTacticalHealthBar(
                 cx = ux,
                 topY = uy - topOff,
@@ -656,6 +770,64 @@ object GameEntityRenderer {
                         // Helmet
                         drawCircle(color = Color(0xFF34D399), radius = 2.9f * scale, center = Offset(sx, sy))
                     }
+                }
+
+                TrainableUnitType.RECON_HUMVEE -> {
+                    // Fast 4x4 Armored Recon Humvee with tires, headlights & roof machine gun
+                    drawRoundRect(
+                        color = Color(0x70020617),
+                        topLeft = Offset(cx - 10f * scale + 1.5f, cy - 7f * scale + 2.5f),
+                        size = Size(20f * scale, 14f * scale),
+                        cornerRadius = CornerRadius(3f * scale, 3f * scale)
+                    )
+                    // 4 heavy tires
+                    val wheelPos = arrayOf(
+                        Offset(-6.5f * scale, -7.8f * scale),
+                        Offset(5.5f * scale, -7.8f * scale),
+                        Offset(-6.5f * scale, 5.2f * scale),
+                        Offset(5.5f * scale, 5.2f * scale)
+                    )
+                    for (wp in wheelPos) {
+                        drawRoundRect(
+                            color = Color(0xFF0F172A),
+                            topLeft = Offset(cx + wp.x - 2.4f * scale, cy + wp.y),
+                            size = Size(4.8f * scale, 2.6f * scale),
+                            cornerRadius = CornerRadius(1f * scale, 1f * scale)
+                        )
+                    }
+                    // Armored tactical olive-lime chassis
+                    drawRoundRect(
+                        color = Color(0xFF3F6212),
+                        topLeft = Offset(cx - 9.5f * scale, cy - 5.8f * scale),
+                        size = Size(19f * scale, 11.6f * scale),
+                        cornerRadius = CornerRadius(2.5f * scale, 2.5f * scale)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFF84CC16),
+                        topLeft = Offset(cx - 9.5f * scale, cy - 5.8f * scale),
+                        size = Size(19f * scale, 11.6f * scale),
+                        cornerRadius = CornerRadius(2.5f * scale, 2.5f * scale),
+                        style = Stroke(width = 1.4f * scale)
+                    )
+                    // Tinted windshield
+                    drawRoundRect(
+                        color = Color(0xFF0EA5E9),
+                        topLeft = Offset(cx + 2.2f * scale, cy - 4.2f * scale),
+                        size = Size(3.2f * scale, 8.4f * scale),
+                        cornerRadius = CornerRadius(1f * scale, 1f * scale)
+                    )
+                    // Bright headlights
+                    drawCircle(color = Color(0xFFFEF08A), radius = 1.4f * scale, center = Offset(cx + 9.2f * scale, cy - 3.6f * scale))
+                    drawCircle(color = Color(0xFFFEF08A), radius = 1.4f * scale, center = Offset(cx + 9.2f * scale, cy + 3.6f * scale))
+                    // Roof turret & MG barrel
+                    drawCircle(color = Color(0xFF1E293B), radius = 3.2f * scale, center = Offset(cx - 2f * scale, cy))
+                    drawLine(
+                        color = Color(0xFFD9F99D),
+                        start = Offset(cx - 1f * scale, cy),
+                        end = Offset(cx + 12.5f * scale, cy),
+                        strokeWidth = 2.2f * scale,
+                        cap = StrokeCap.Round
+                    )
                 }
 
                 TrainableUnitType.FLAME_SQUAD -> {
@@ -769,7 +941,28 @@ object GameEntityRenderer {
             ZombieArchetype.RUNNER -> 0.88f
             ZombieArchetype.SPITTER -> 1.05f
             ZombieArchetype.JUGGERNAUT -> 1.65f
+            ZombieArchetype.SIEGE_TITAN -> 2.30f
         } * scale
+
+        // Boss Siege Titan pulsing magma shock-aura
+        if (z.archetype == ZombieArchetype.SIEGE_TITAN) {
+            val bossPulse = 0.85f + 0.15f * sin(animTimeSec * 5f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0x99F97316), Color(0x44DC2626), Color.Transparent),
+                    center = Offset(zx, zy),
+                    radius = 16f * sizeMult * bossPulse
+                ),
+                radius = 16f * sizeMult * bossPulse,
+                center = Offset(zx, zy)
+            )
+            drawCircle(
+                color = Color(0xCCF97316),
+                radius = 11.5f * sizeMult,
+                center = Offset(zx, zy),
+                style = Stroke(width = 2.2f * scale)
+            )
+        }
 
         // Shadow
         drawCircle(
@@ -798,6 +991,7 @@ object GameEntityRenderer {
             ZombieArchetype.RUNNER -> Triple(Color(0xFF9A3412), Color(0xFFF97316), Color(0xFFFEF08A))
             ZombieArchetype.SPITTER -> Triple(Color(0xFF365314), Color(0xFF84CC16), Color(0xFFD9F99D))
             ZombieArchetype.JUGGERNAUT -> Triple(Color(0xFF450A0A), Color(0xFFDC2626), Color(0xFFFBBF24))
+            ZombieArchetype.SIEGE_TITAN -> Triple(Color(0xFF1F070A), Color(0xFFEF4444), Color(0xFFFEF08A))
         }
 
         rotate(degrees = radToDeg(facingRad), pivot = Offset(zx, zy)) {
@@ -837,6 +1031,25 @@ object GameEntityRenderer {
                     cornerRadius = CornerRadius(3f * sizeMult, 3f * sizeMult),
                     style = Stroke(width = 2f * scale)
                 )
+            } else if (z.archetype == ZombieArchetype.SIEGE_TITAN) {
+                // Massive obsidian-magma boss armor & glowing reactor spine
+                drawRoundRect(
+                    color = Color(0xFFF97316),
+                    topLeft = Offset(zx - 6.2f * sizeMult, zy - 8.4f * sizeMult),
+                    size = Size(12.4f * sizeMult, 16.8f * sizeMult),
+                    cornerRadius = CornerRadius(3.5f * sizeMult, 3.5f * sizeMult),
+                    style = Stroke(width = 2.6f * scale)
+                )
+                drawCircle(
+                    color = Color(0xFFFACC15),
+                    radius = 3.6f * sizeMult,
+                    center = Offset(zx - 2.2f * sizeMult, zy)
+                )
+                drawCircle(
+                    color = Color(0xFFEF4444),
+                    radius = 1.9f * sizeMult,
+                    center = Offset(zx - 2.2f * sizeMult, zy)
+                )
             }
 
             // Undead head + glowing feral eyes
@@ -845,15 +1058,16 @@ object GameEntityRenderer {
             drawCircle(color = eyeColor, radius = 1.1f * sizeMult, center = Offset(zx + 4.2f * sizeMult, zy + 1.5f * sizeMult))
         }
 
-        if (z.hp < z.maxHp) {
+        if (z.hp < z.maxHp || z.archetype == ZombieArchetype.SIEGE_TITAN) {
             val hpRatio = (z.hp / z.maxHp.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val isBoss = z.archetype == ZombieArchetype.SIEGE_TITAN
             drawTacticalHealthBar(
                 cx = zx,
-                topY = zy - 10f * sizeMult,
-                width = 16f * sizeMult,
-                height = 3.2f * scale,
+                topY = zy - (if (isBoss) 12.5f else 10f) * sizeMult,
+                width = (if (isBoss) 22f else 16f) * sizeMult,
+                height = (if (isBoss) 5.2f else 3.2f) * scale,
                 ratio = hpRatio,
-                fillColor = Color(0xFFEF4444)
+                fillColor = if (isBoss) Color(0xFFF97316) else Color(0xFFEF4444)
             )
         }
     }
@@ -971,6 +1185,107 @@ object GameEntityRenderer {
                 drawLine(color = Color(0xFFFDE047), start = Offset(nx - 3.5f * scale, ny + 0.5f * scale), end = Offset(nx + 3.5f * scale, ny + 0.5f * scale), strokeWidth = 2.8f * scale, cap = StrokeCap.Round)
                 drawLine(color = Color(0xFFFDE047), start = Offset(nx + 3.5f * scale, ny + 0.5f * scale), end = Offset(nx - 2f * scale, ny + 7f * scale), strokeWidth = 2.8f * scale, cap = StrokeCap.Round)
             }
+        }
+    }
+
+    // ==================== DYNAMIC MAP EVENTS (SUPPLY DROPS & SURVIVOR SOS) ====================
+
+    fun DrawScope.drawMapEvent(
+        event: MapEventEntity,
+        ex: Float,
+        ey: Float,
+        scale: Float,
+        animTimeSec: Float
+    ) {
+        val isDrop = event.type == MapEventType.HELICOPTER_SUPPLY_DROP
+        val primary = if (isDrop) Color(0xFFFACC15) else Color(0xFF22D3EE)
+        val pulse = (animTimeSec * 1.4f) % 1f
+        val r = 16f * scale
+
+        // Expanding radar ping ring
+        drawCircle(
+            color = primary.copy(alpha = (1f - pulse) * 0.65f),
+            radius = r * (1.1f + pulse * 1.6f),
+            center = Offset(ex, ey),
+            style = Stroke(width = 2.2f * scale)
+        )
+
+        // Glowing backdrop
+        drawCircle(
+            color = primary.copy(alpha = 0.22f),
+            radius = r * 1.25f,
+            center = Offset(ex, ey)
+        )
+        drawCircle(
+            color = Color(0xEE0B1220),
+            radius = r,
+            center = Offset(ex, ey)
+        )
+
+        // Remaining time countdown ring
+        val timeFrac = (event.secondsRemaining / event.maxSeconds.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        drawArc(
+            color = primary,
+            startAngle = -90f,
+            sweepAngle = 360f * timeFrac,
+            useCenter = false,
+            topLeft = Offset(ex - r * 1.18f, ey - r * 1.18f),
+            size = Size(r * 2.36f, r * 2.36f),
+            style = Stroke(width = 2.8f * scale, cap = StrokeCap.Round)
+        )
+
+        if (isDrop) {
+            // Armored supply crate + parachute canopy lines
+            drawRoundRect(
+                color = Color(0xFFD97706),
+                topLeft = Offset(ex - 7f * scale, ey - 5f * scale),
+                size = Size(14f * scale, 11f * scale),
+                cornerRadius = CornerRadius(2.2f * scale, 2.2f * scale)
+            )
+            drawRoundRect(
+                color = Color(0xFFFEF08A),
+                topLeft = Offset(ex - 7f * scale, ey - 5f * scale),
+                size = Size(14f * scale, 11f * scale),
+                cornerRadius = CornerRadius(2.2f * scale, 2.2f * scale),
+                style = Stroke(width = 1.6f * scale)
+            )
+            drawLine(
+                color = Color(0xFF0F172A),
+                start = Offset(ex - 6.5f * scale, ey + 0.5f * scale),
+                end = Offset(ex + 6.5f * scale, ey + 0.5f * scale),
+                strokeWidth = 2.2f * scale
+            )
+            // Small parachute canopy arc above crate
+            drawArc(
+                color = Color(0xFFFDE047),
+                startAngle = 190f,
+                sweepAngle = 160f,
+                useCenter = false,
+                topLeft = Offset(ex - 8f * scale, ey - 13.5f * scale),
+                size = Size(16f * scale, 10f * scale),
+                style = Stroke(width = 2.4f * scale, cap = StrokeCap.Round)
+            )
+        } else {
+            // Cyan SOS beacon + crisp white medical/rescue cross
+            drawCircle(
+                color = Color(0xFF0891B2),
+                radius = 8.5f * scale,
+                center = Offset(ex, ey)
+            )
+            drawLine(
+                color = Color.White,
+                start = Offset(ex - 5f * scale, ey),
+                end = Offset(ex + 5f * scale, ey),
+                strokeWidth = 3f * scale,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = Color.White,
+                start = Offset(ex, ey - 5f * scale),
+                end = Offset(ex, ey + 5f * scale),
+                strokeWidth = 3f * scale,
+                cap = StrokeCap.Round
+            )
         }
     }
 

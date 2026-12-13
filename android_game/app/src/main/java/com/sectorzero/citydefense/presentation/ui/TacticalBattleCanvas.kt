@@ -1,5 +1,7 @@
 package com.sectorzero.citydefense.presentation.ui
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -16,7 +18,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -25,6 +31,7 @@ import com.sectorzero.citydefense.domain.model.DeployableBlueprint
 import com.sectorzero.citydefense.domain.model.MapTileStyle
 import com.sectorzero.citydefense.domain.model.ProjectileStyle
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBuildingEntity
+import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawMapEvent
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawMilitaryUnit
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawPrimaryHqCitadel
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawResourceNode
@@ -34,6 +41,7 @@ import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -68,6 +76,13 @@ fun TacticalBattleCanvas(
     val latestOnPan by rememberUpdatedState(onPanCamera)
     val latestOnZoom by rememberUpdatedState(onZoomCamera)
     val startNano = remember { System.nanoTime() }
+    val popupPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setShadowLayer(4f, 0f, 1.5f, android.graphics.Color.BLACK)
+        }
+    }
 
     Canvas(
         modifier = modifier
@@ -116,6 +131,11 @@ fun TacticalBattleCanvas(
         val bh = bounds.heightPx
         val scaleRef = ((bw + bh) * 0.5f / 820f).coerceIn(0.68f, 2.25f)
 
+        val shakeMag = state.screenShake.coerceIn(0f, 1f) * 9f * scaleRef
+        val shakeX = if (shakeMag > 0.2f) sin(animTimeSec * 58f) * shakeMag else 0f
+        val shakeY = if (shakeMag > 0.2f) cos(animTimeSec * 67f) * shakeMag else 0f
+
+        translate(left = shakeX, top = shakeY) {
         // Optional clean dark tactical grid in Offline Grid mode
         if (state.mapTileStyle == MapTileStyle.OFFLINE_GRID) {
             drawRect(color = Color(0xFF090F1A), size = size)
@@ -160,8 +180,8 @@ fun TacticalBattleCanvas(
             drawRect(color = Color(0xBB22C55E), topLeft = Offset(left, top), size = Size(boxW, boxH), style = Stroke(width = 2.4f))
         }
 
-        // 2. Tactical Road Network Corridors (sleek asphalt casing + dashed tactical centerline)
-        val roadDash = PathEffect.dashPathEffect(floatArrayOf(10f * scaleRef, 8f * scaleRef), 0f)
+        // 2. Real Interconnected OSM City Streets (sleek translucent road casing + crisp dashed centerline)
+        val roadDash = PathEffect.dashPathEffect(floatArrayOf(9f * scaleRef, 7f * scaleRef), 0f)
         state.activeSector?.roads?.forEach { road ->
             if (road.waypoints.size >= 2) {
                 val path = Path().apply {
@@ -174,13 +194,13 @@ fun TacticalBattleCanvas(
                 }
                 drawPath(
                     path = path,
-                    color = Color(0x66090D16),
-                    style = Stroke(width = 14f * scaleRef, cap = StrokeCap.Round)
+                    color = Color(0x52090D16),
+                    style = Stroke(width = 10f * scaleRef, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
                 drawPath(
                     path = path,
-                    color = Color(0xCCF59E0B),
-                    style = Stroke(width = 2.2f * scaleRef, cap = StrokeCap.Round, pathEffect = roadDash)
+                    color = Color(0xB8F59E0B),
+                    style = Stroke(width = 1.8f * scaleRef, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = roadDash)
                 )
             }
         }
@@ -197,6 +217,12 @@ fun TacticalBattleCanvas(
         state.resourceNodes.forEach { node ->
             val (nx, ny) = bounds.worldToScreen(node.normX, node.normY)
             drawResourceNode(node = node, nx = nx, ny = ny, scale = scaleRef, animTimeSec = animTimeSec)
+        }
+
+        // 2.6. Dynamic Map Events (Helicopter Supply Drops & Survivor SOS Rescues)
+        state.mapEvents.forEach { ev ->
+            val (ex, ey) = bounds.worldToScreen(ev.normX, ev.normY)
+            drawMapEvent(event = ev, ex = ex, ey = ey, scale = scaleRef, animTimeSec = animTimeSec)
         }
 
         // Rally Point Tactical Crosshair
@@ -269,10 +295,11 @@ fun TacticalBattleCanvas(
             drawMilitaryUnit(u = u, ux = ux, uy = uy, scale = scaleRef, animTimeSec = animTimeSec)
         }
 
-        // 6. Animated Zombies marching down real city streets
+        // 6. Animated Zombies marching down real interconnected city streets
         state.zombies.forEach { z ->
             val (zx, zy) = bounds.worldToScreen(z.normX, z.normY)
-            val wp = state.activeSector?.roads?.getOrNull(z.roadIndex)?.waypoints?.getOrNull(z.waypointIndex)
+            val wp = z.streetPath.getOrNull(z.streetPathIndex)
+                ?: state.activeSector?.roads?.getOrNull(z.roadIndex)?.waypoints?.getOrNull(z.waypointIndex)
             val targetX = wp?.x ?: 0.5f
             val targetY = wp?.y ?: 0.5f
             val facing = atan2(targetY - z.normY, targetX - z.normX)
@@ -349,6 +376,20 @@ fun TacticalBattleCanvas(
                 )
             }
             drawCircle(color = baseColor.copy(alpha = alpha * 0.92f), radius = radiusPx, center = Offset(cx, cy), style = Stroke(width = 3.2f * scaleRef))
+        }
+
+        // 9. Floating Combat / Loot / Rank-Up Popups
+        if (state.floatingPopups.isNotEmpty()) {
+            val nativeCanvas = drawContext.canvas.nativeCanvas
+            state.floatingPopups.forEach { pop ->
+                val (px, py) = bounds.worldToScreen(pop.normX, pop.normY)
+                val t = pop.progress.coerceIn(0f, 1f)
+                val alpha = (1f - t * t).coerceIn(0f, 1f)
+                popupPaint.textSize = 11.5f * scaleRef * density
+                popupPaint.color = Color(pop.colorArgb).copy(alpha = alpha).toArgb()
+                nativeCanvas.drawText(pop.text, px, py - 14f * scaleRef - 24f * scaleRef * t, popupPaint)
+            }
+        }
         }
     }
 }

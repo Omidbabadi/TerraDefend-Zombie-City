@@ -39,8 +39,15 @@ enum class TrainableUnitType(
         supplyCost = 1,
         requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS
     ),
+    RECON_HUMVEE(
+        displayName = "Recon Humvee",
+        costScrap = 80,
+        costFuel = 12,
+        supplyCost = 1,
+        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS
+    ),
     FLAME_SQUAD(
-        displayName = "Pyro Flame Squad",
+        displayName = "Pyro Squad",
         costScrap = 105,
         costFuel = 18,
         supplyCost = 2,
@@ -48,7 +55,7 @@ enum class TrainableUnitType(
         requiresTechLab = true
     ),
     HEAVY_SIEGE_TANK(
-        displayName = "Heavy Siege Tank",
+        displayName = "Siege Tank",
         costScrap = 145,
         costFuel = 35,
         supplyCost = 3,
@@ -61,7 +68,7 @@ enum class DeployableBlueprint(
     val tab: DockTabCategory,
     val flatCostScrap: Int,
     val costFuel: Int = 0,
-    val powerDelta: Int = 0, // positive = generates power, negative = consumes power
+    val powerDelta: Int = 0,
     val supplyBonus: Int = 0,
     val baseHp: Float,
     val baseRangePx: Float,
@@ -73,16 +80,43 @@ enum class DeployableBlueprint(
     val roleSummary: String
 ) {
     ROAD_BARRICADE(
-        displayName = "Road Barricade",
+        displayName = "Barricade",
         tab = DockTabCategory.DEFENSIVE,
         flatCostScrap = 65,
         powerDelta = 0,
-        baseHp = 520f,
+        baseHp = 540f,
         baseRangePx = 0f,
         baseDamage = 0f,
         fireRatePerSec = 0f,
         requiresRoadPlacement = true,
-        roleSummary = "Placed ON roads · Blocks & stalls zombie hordes"
+        roleSummary = "ON ROADS ONLY · Blocks & funnels hordes"
+    ),
+    ROAD_MINEFIELD(
+        displayName = "C4 Mines",
+        tab = DockTabCategory.DEFENSIVE,
+        flatCostScrap = 85,
+        costFuel = 15,
+        powerDelta = 0,
+        baseHp = 120f,
+        baseRangePx = 0f,
+        baseDamage = 240f,
+        fireRatePerSec = 0f,
+        splashRadiusNorm = 0.080f,
+        requiresRoadPlacement = true,
+        roleSummary = "ON ROADS ONLY · Explosive ambush trap"
+    ),
+    ROAD_CHECKPOINT(
+        displayName = "Checkpoint",
+        tab = DockTabCategory.DEFENSIVE,
+        flatCostScrap = 145,
+        costFuel = 10,
+        powerDelta = -2,
+        baseHp = 700f,
+        baseRangePx = 128f,
+        baseDamage = 18f,
+        fireRatePerSec = 3.0f,
+        requiresRoadPlacement = true,
+        roleSummary = "ON ROADS ONLY · Armored MG roadblock"
     ),
     ROTARY_TURRET(
         displayName = "Rotary Turret",
@@ -93,7 +127,7 @@ enum class DeployableBlueprint(
         baseRangePx = 140f,
         baseDamage = 15f,
         fireRatePerSec = 3.2f,
-        roleSummary = "Rapid Point-Defense · -2 PWR"
+        roleSummary = "Off-Road · Rapid Point-Defense (-2 PWR)"
     ),
     RAIL_SNIPER_TOWER(
         displayName = "Rail Sniper",
@@ -104,7 +138,7 @@ enum class DeployableBlueprint(
         baseRangePx = 250f,
         baseDamage = 78f,
         fireRatePerSec = 0.72f,
-        roleSummary = "Long-Range Piercer · -4 PWR"
+        roleSummary = "Off-Road · Long-Range Piercer (-4 PWR)"
     ),
     CRYO_EMP_PYLON(
         displayName = "Cryo EMP",
@@ -115,11 +149,11 @@ enum class DeployableBlueprint(
         baseRangePx = 125f,
         baseDamage = 12f,
         fireRatePerSec = 1.15f,
-        splashRadiusNorm = 0.045f,
-        roleSummary = "AoE Slow & Shock Pulse · -3 PWR"
+        splashRadiusNorm = 0.048f,
+        roleSummary = "Off-Road · AoE Slow & Shock (-3 PWR)"
     ),
     MORTAR_BATTERY(
-        displayName = "Mortar Battery",
+        displayName = "Mortar",
         tab = DockTabCategory.DEFENSIVE,
         flatCostScrap = 185,
         costFuel = 15,
@@ -128,11 +162,11 @@ enum class DeployableBlueprint(
         baseRangePx = 225f,
         baseDamage = 58f,
         fireRatePerSec = 0.55f,
-        splashRadiusNorm = 0.068f,
-        roleSummary = "Heavy AoE Artillery · -4 PWR"
+        splashRadiusNorm = 0.070f,
+        roleSummary = "Off-Road · Heavy AoE Artillery (-4 PWR)"
     ),
     HEAVY_FORTRESS(
-        displayName = "Heavy Fortress",
+        displayName = "Fortress",
         tab = DockTabCategory.DEFENSIVE,
         flatCostScrap = 190,
         powerDelta = -5,
@@ -141,10 +175,10 @@ enum class DeployableBlueprint(
         baseDamage = 44f,
         fireRatePerSec = 1.95f,
         squareZoneHalfSpan = 0.16f,
-        roleSummary = "Armored Bastion · 680 HP · -5 PWR"
+        roleSummary = "Off-Road · Armored Bastion (-5 PWR)"
     ),
     POWER_PLANT(
-        displayName = "Power Generator",
+        displayName = "Generator",
         tab = DockTabCategory.ECONOMY,
         flatCostScrap = 110,
         powerDelta = 18,
@@ -152,10 +186,10 @@ enum class DeployableBlueprint(
         baseRangePx = 0f,
         baseDamage = 0f,
         fireRatePerSec = 0f,
-        roleSummary = "Generates +18 Power (+6/lvl)"
+        roleSummary = "Off-Road · +18 Power (+6/lvl)"
     ),
     SCRAP_REFINERY(
-        displayName = "Scrap Refinery",
+        displayName = "Refinery",
         tab = DockTabCategory.ECONOMY,
         flatCostScrap = 120,
         powerDelta = -2,
@@ -163,7 +197,7 @@ enum class DeployableBlueprint(
         baseRangePx = 60f,
         baseDamage = 0f,
         fireRatePerSec = 0f,
-        roleSummary = "+5 Scrap/s · Boosts nearby Resource Nodes"
+        roleSummary = "Off-Road · +5 Scrap/s + 2x Node Boost"
     ),
     FORWARD_HQ_BASE(
         displayName = "Forward HQ",
@@ -176,7 +210,7 @@ enum class DeployableBlueprint(
         baseDamage = 26f,
         fireRatePerSec = 2.2f,
         squareZoneHalfSpan = 0.25f,
-        roleSummary = "Expands City Zone · +8 PWR · +4 Supply"
+        roleSummary = "Off-Road · Expands Zone +8 PWR +4 SUP"
     ),
     INFANTRY_BARRACKS(
         displayName = "Barracks",
@@ -188,10 +222,10 @@ enum class DeployableBlueprint(
         baseRangePx = 115f,
         baseDamage = 14f,
         fireRatePerSec = 1.5f,
-        roleSummary = "Trains Infantry · +4 Supply · -2 PWR"
+        roleSummary = "Off-Road · Unlocks Squads & Humvee"
     ),
     VEHICLE_FACTORY(
-        displayName = "Vehicle Factory",
+        displayName = "Tank Plant",
         tab = DockTabCategory.MILITARY,
         flatCostScrap = 210,
         costFuel = 20,
@@ -201,7 +235,7 @@ enum class DeployableBlueprint(
         baseRangePx = 125f,
         baseDamage = 20f,
         fireRatePerSec = 1.2f,
-        roleSummary = "Builds Siege Tanks · +4 Supply · -4 PWR"
+        roleSummary = "Off-Road · Builds Siege Tanks (+4 SUP)"
     ),
     TECH_LAB(
         displayName = "Tech Lab",
@@ -213,20 +247,20 @@ enum class DeployableBlueprint(
         baseRangePx = 0f,
         baseDamage = 0f,
         fireRatePerSec = 0f,
-        roleSummary = "+15% Global Fire Rate · Unlocks Pyro Squad"
+        roleSummary = "Off-Road · +15% Fire Rate & Pyro Squad"
     ),
     ORBITAL_AIRSTRIKE(
-        displayName = "Orbital Strike",
+        displayName = "Airstrike",
         tab = DockTabCategory.MILITARY,
         flatCostScrap = 200,
         costFuel = 30,
         powerDelta = 0,
         baseHp = 1f,
         baseRangePx = 145f,
-        baseDamage = 280f,
+        baseDamage = 290f,
         fireRatePerSec = 1f,
         splashRadiusNorm = 0.145f,
-        roleSummary = "Instant Napalm Bombardment (200S + 30F)"
+        roleSummary = "Instant Napalm Bombardment (200S 30F)"
     )
 }
 
@@ -234,8 +268,33 @@ enum class ZombieArchetype {
     WALKER,
     RUNNER,
     SPITTER,
-    JUGGERNAUT
+    JUGGERNAUT,
+    SIEGE_TITAN
 }
+
+enum class MapEventType(val shortLabel: String) {
+    HELICOPTER_SUPPLY_DROP("SUPPLY DROP"),
+    SURVIVOR_SOS("RESCUE SOS")
+}
+
+data class MapEventEntity(
+    val id: Long,
+    val type: MapEventType,
+    val normX: Float,
+    val normY: Float,
+    val secondsRemaining: Float,
+    val maxSeconds: Float = 32f
+)
+
+data class FloatingPopup(
+    val id: Long,
+    val normX: Float,
+    val normY: Float,
+    val text: String,
+    val colorArgb: Long,
+    val progress: Float = 0f,
+    val durationSec: Float = 0.95f
+)
 
 enum class ProjectileStyle {
     BULLET,
@@ -252,7 +311,7 @@ data class VisualProjectile(
     val startY: Float,
     val endX: Float,
     val endY: Float,
-    val progress: Float = 0f, // 0..1
+    val progress: Float = 0f,
     val durationSec: Float = 0.16f,
     val style: ProjectileStyle
 )
@@ -262,7 +321,7 @@ data class VisualExplosion(
     val normX: Float,
     val normY: Float,
     val maxRadiusNorm: Float,
-    val progress: Float = 0f, // 0..1
+    val progress: Float = 0f,
     val durationSec: Float = 0.36f,
     val colorArgb: Long
 )
@@ -280,6 +339,7 @@ data class DefenseBuilding(
     val blueprint: DeployableBlueprint,
     val normX: Float,
     val normY: Float,
+    val roadAngleRad: Float = 0f,
     val level: Int = 1,
     val hp: Float = blueprint.baseHp,
     val maxHp: Float = blueprint.baseHp,
@@ -320,8 +380,19 @@ data class MilitaryUnit(
     val fireRatePerSec: Float,
     val speedNormPerSec: Float,
     val cooldown: Float = 0f,
-    val headingRad: Float = 0f
-)
+    val headingRad: Float = 0f,
+    val kills: Int = 0
+) {
+    val veteranRank: Int
+        get() = when {
+            kills >= 16 -> 3
+            kills >= 8 -> 2
+            kills >= 3 -> 1
+            else -> 0
+        }
+
+    fun effectiveDamage(): Float = damage * (1f + veteranRank * 0.15f)
+}
 
 data class ZombieHostile(
     val id: Long,
@@ -335,6 +406,8 @@ data class ZombieHostile(
     val scrapReward: Int,
     val roadIndex: Int,
     val waypointIndex: Int = 1,
+    val streetPath: List<GeoPoint> = emptyList(),
+    val streetPathIndex: Int = 0,
     val slowTimer: Float = 0f,
     val attackCooldown: Float = 0f
 )

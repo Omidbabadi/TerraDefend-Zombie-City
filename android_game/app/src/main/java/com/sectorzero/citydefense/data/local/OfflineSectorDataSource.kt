@@ -38,12 +38,73 @@ class OfflineSectorDataSource(private val context: Context) {
     private val customSectorsKey = stringPreferencesKey("cached_custom_sectors_json")
 
     private val nodeGenerator = RoadNetworkPathfinder()
-    private val presetSectors: List<CitySector> = buildPresetSatelliteCities().map { s ->
+    private val presetSectors: List<CitySector> = loadPresetSatelliteCities().map { s ->
         s.copy(
             zoom = 16.0,
             resourceNodes = nodeGenerator.generateResourceNodesForSector(s.id, s.roads),
             districts = nodeGenerator.generateDistrictsForSector(s.id, s.roads)
         )
+    }
+
+    private fun loadBundledCityRoads(): Map<String, List<RealRoadCorridor>> {
+        return runCatching {
+            val raw = context.assets.open("city_roads.json").bufferedReader().use { it.readText() }
+            val root = JSONObject(raw)
+            val result = mutableMapOf<String, List<RealRoadCorridor>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val cityId = keys.next()
+                val arr = root.getJSONArray(cityId)
+                val corridors = buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val ptsArr = obj.getJSONArray("pts")
+                        val wps = buildList {
+                            for (j in 0 until ptsArr.length()) {
+                                val p = ptsArr.getJSONArray(j)
+                                add(
+                                    GeoPoint(
+                                        x = p.getDouble(0).toFloat(),
+                                        y = p.getDouble(1).toFloat(),
+                                        latitude = p.optDouble(2).takeIf { !it.isNaN() },
+                                        longitude = p.optDouble(3).takeIf { !it.isNaN() }
+                                    )
+                                )
+                            }
+                        }
+                        if (wps.size >= 2) {
+                            add(
+                                RealRoadCorridor(
+                                    id = obj.optString("id", "osm_$i"),
+                                    name = obj.optString("name", "City Street"),
+                                    widthPx = 22f,
+                                    waypoints = wps
+                                )
+                            )
+                        }
+                    }
+                }
+                if (corridors.isNotEmpty()) {
+                    result[cityId] = corridors
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun loadPresetSatelliteCities(): List<CitySector> {
+        val bundled = loadBundledCityRoads()
+        return buildPresetSatelliteCities().map { preset ->
+            val realRoads = bundled[preset.id]
+            if (realRoads != null && realRoads.size >= 4) {
+                preset.copy(
+                    roads = realRoads,
+                    threatRating = "REAL OSM STREET GRAPH · ${realRoads.size} STREETS"
+                )
+            } else {
+                preset
+            }
+        }
     }
 
     fun observeCachedSectors(): Flow<List<CitySector>> {
@@ -169,8 +230,8 @@ class OfflineSectorDataSource(private val context: Context) {
         }
 
     /**
-     * Queries the free OpenStreetMap OSRM router for real street geometry converging on the city HQ.
-     * Uses exact 1:1 ground-meter square bounds matching CitySector.geoToWorld().
+     * Queries live OpenStreetMap Overpass mirrors for the real street graph around (centerLat, centerLng),
+     * falling back to an 8-direction real OSRM street mesh if Overpass is busy.
      */
     suspend fun fetchOsrmCitySector(
         cityName: String,
@@ -182,43 +243,52 @@ class OfflineSectorDataSource(private val context: Context) {
         val cosLat = max(0.2, cos(Math.toRadians(centerLat)))
         val halfSpanLng = halfSpanLat / cosLat
 
-        val origins = listOf(
-            Triple("road_nw", "NW Arterial Route", Pair(centerLat + halfSpanLat * 0.90, centerLng - halfSpanLng * 0.72)),
-            Triple("road_ne", "NE Arterial Route", Pair(centerLat + halfSpanLat * 0.72, centerLng + halfSpanLng * 0.90)),
-            Triple("road_se", "SE Arterial Route", Pair(centerLat - halfSpanLat * 0.90, centerLng + halfSpanLng * 0.72)),
-            Triple("road_sw", "SW Arterial Route", Pair(centerLat - halfSpanLat * 0.72, centerLng - halfSpanLng * 0.90))
-        )
+        val overpassRoads = fetchOverpassStreetNetwork(centerLat, centerLng, halfSpanLat, halfSpanLng)
+        val tracedRoads = if (overpassRoads.size >= 6) {
+            overpassRoads
+        } else {
+            val origins = listOf(
+                Triple("road_n", "North Avenue", Pair(centerLat + halfSpanLat * 0.90, centerLng)),
+                Triple("road_ne", "NE Arterial", Pair(centerLat + halfSpanLat * 0.72, centerLng + halfSpanLng * 0.78)),
+                Triple("road_e", "East Boulevard", Pair(centerLat, centerLng + halfSpanLng * 0.90)),
+                Triple("road_se", "SE Arterial", Pair(centerLat - halfSpanLat * 0.72, centerLng + halfSpanLng * 0.78)),
+                Triple("road_s", "South Avenue", Pair(centerLat - halfSpanLat * 0.90, centerLng)),
+                Triple("road_sw", "SW Arterial", Pair(centerLat - halfSpanLat * 0.72, centerLng - halfSpanLng * 0.78)),
+                Triple("road_w", "West Boulevard", Pair(centerLat, centerLng - halfSpanLng * 0.90)),
+                Triple("road_nw", "NW Arterial", Pair(centerLat + halfSpanLat * 0.72, centerLng - halfSpanLng * 0.78))
+            )
 
-        val tracedRoads = origins.map { (id, label, origin) ->
-            val coords = runCatching {
-                val urlStr =
-                    "https://router.project-osrm.org/route/v1/driving/${origin.second},${origin.first};$centerLng,$centerLat?overview=full&geometries=geojson"
-                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
-                    readTimeout = 4000
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "TerraDefendZombieCity/2.0 (Android)")
-                }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(body)
-                val coordArr = json.getJSONArray("routes")
-                    .getJSONObject(0)
-                    .getJSONObject("geometry")
-                    .getJSONArray("coordinates")
-                buildList {
-                    for (i in 0 until coordArr.length()) {
-                        val pt = coordArr.getJSONArray(i)
-                        add(Pair(pt.getDouble(1), pt.getDouble(0)))
+            origins.map { (id, label, origin) ->
+                val coords = runCatching {
+                    val urlStr =
+                        "https://router.project-osrm.org/route/v1/driving/${origin.second},${origin.first};$centerLng,$centerLat?overview=full&geometries=geojson"
+                    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 4000
+                        readTimeout = 4000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "TerraDefendZombieCity/3.0 (Android)")
                     }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(body)
+                    val coordArr = json.getJSONArray("routes")
+                        .getJSONObject(0)
+                        .getJSONObject("geometry")
+                        .getJSONArray("coordinates")
+                    buildList {
+                        for (i in 0 until coordArr.length()) {
+                            val pt = coordArr.getJSONArray(i)
+                            add(Pair(pt.getDouble(1), pt.getDouble(0)))
+                        }
+                    }
+                }.getOrElse {
+                    listOf(
+                        origin,
+                        Pair((origin.first + centerLat) * 0.5, (origin.second + centerLng) * 0.5),
+                        Pair(centerLat, centerLng)
+                    )
                 }
-            }.getOrElse {
-                listOf(
-                    origin,
-                    Pair((origin.first + centerLat) * 0.5, (origin.second + centerLng) * 0.5),
-                    Pair(centerLat, centerLng)
-                )
+                projectGpsPolylineToCorridor(id, label, coords, centerLat, centerLng, halfSpanLat)
             }
-            projectGpsPolylineToCorridor(id, label, coords, centerLat, centerLng, halfSpanLat)
         }
 
         val sectorId = "city_${cityName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}_${(centerLat * 100).toInt()}"
@@ -232,11 +302,87 @@ class OfflineSectorDataSource(private val context: Context) {
             halfSpanLat = halfSpanLat,
             cachedTimestampMs = System.currentTimeMillis(),
             tilePackageSizeKb = 5240,
-            threatRating = "REAL OSRM ROAD NETWORK",
+            threatRating = "REAL OSM STREETS · ${tracedRoads.size} CORRIDORS",
             roads = tracedRoads,
             resourceNodes = nodeGenerator.generateResourceNodesForSector(sectorId, tracedRoads),
             districts = nodeGenerator.generateDistrictsForSector(sectorId, tracedRoads)
         )
+    }
+
+    private fun fetchOverpassStreetNetwork(
+        centerLat: Double,
+        centerLng: Double,
+        halfSpanLat: Double,
+        halfSpanLng: Double
+    ): List<RealRoadCorridor> {
+        val south = centerLat - halfSpanLat
+        val west = centerLng - halfSpanLng
+        val north = centerLat + halfSpanLat
+        val east = centerLng + halfSpanLng
+        val query =
+            """[out:json][timeout:6];way["highway"~"^(motorway|trunk|primary|secondary|tertiary)$"]($south,$west,$north,$east);out geom;"""
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val mirrors = listOf(
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter?data=$encoded",
+            "https://overpass-api.de/api/interpreter?data=$encoded"
+        )
+
+        for (urlStr in mirrors) {
+            val roads = runCatching {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4500
+                    readTimeout = 5500
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "TerraDefendZombieCity/3.0 (Android)")
+                }
+                if (conn.responseCode !in 200..299) return@runCatching emptyList()
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val elems = JSONObject(body).optJSONArray("elements") ?: return@runCatching emptyList()
+                buildList {
+                    val limit = minOf(elems.length(), 42)
+                    for (i in 0 until limit) {
+                        val el = elems.getJSONObject(i)
+                        val geom = el.optJSONArray("geometry") ?: continue
+                        val gpsPts = buildList {
+                            for (j in 0 until geom.length()) {
+                                val g = geom.getJSONObject(j)
+                                add(Pair(g.getDouble("lat"), g.getDouble("lon")))
+                            }
+                        }
+                        if (gpsPts.size >= 2) {
+                            val tags = el.optJSONObject("tags")
+                            val name = tags?.optString("name:en")?.takeIf { it.isNotBlank() }
+                                ?: tags?.optString("name")?.takeIf { it.isNotBlank() }
+                                ?: tags?.optString("highway")
+                                ?: "City Street"
+                            val wps = mutableListOf<GeoPoint>()
+                            for ((lat, lng) in gpsPts) {
+                                val nx = (0.5 + (lng - centerLng) / (2.0 * halfSpanLng)).toFloat()
+                                val ny = (0.5 - (lat - centerLat) / (2.0 * halfSpanLat)).toFloat()
+                                if (nx in 0.02f..0.98f && ny in 0.02f..0.98f) {
+                                    val prev = wps.lastOrNull()
+                                    if (prev == null || hypot(nx - prev.x, ny - prev.y) >= 0.016f) {
+                                        wps.add(GeoPoint(nx, ny, lat, lng))
+                                    }
+                                }
+                            }
+                            if (wps.size >= 2) {
+                                add(
+                                    RealRoadCorridor(
+                                        id = "osm_${el.optLong("id", i.toLong())}",
+                                        name = name.take(28),
+                                        widthPx = 22f,
+                                        waypoints = wps
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (roads.size >= 6) return roads
+        }
+        return emptyList()
     }
 
     private fun projectGpsPolylineToCorridor(

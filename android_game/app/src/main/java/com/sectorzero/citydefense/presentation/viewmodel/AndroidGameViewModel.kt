@@ -19,7 +19,10 @@ import com.sectorzero.citydefense.domain.model.DefenseBuilding
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
 import com.sectorzero.citydefense.domain.model.DistrictBonusType
 import com.sectorzero.citydefense.domain.model.DockTabCategory
+import com.sectorzero.citydefense.domain.model.FloatingPopup
 import com.sectorzero.citydefense.domain.model.GameScreenPhase
+import com.sectorzero.citydefense.domain.model.MapEventEntity
+import com.sectorzero.citydefense.domain.model.MapEventType
 import com.sectorzero.citydefense.domain.model.MapResourceNode
 import com.sectorzero.citydefense.domain.model.MapTileStyle
 import com.sectorzero.citydefense.domain.model.MilitaryUnit
@@ -39,6 +42,8 @@ import com.sectorzero.citydefense.domain.model.WorldCamera
 import com.sectorzero.citydefense.domain.model.ZombieArchetype
 import com.sectorzero.citydefense.domain.model.ZombieHostile
 import com.sectorzero.citydefense.domain.model.defaultStoreSupplyPacks
+import com.sectorzero.citydefense.domain.usecase.StreetGraph
+import com.sectorzero.citydefense.domain.usecase.StreetGraphPathfinder
 import com.sectorzero.citydefense.domain.usecase.WaveScalingEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +60,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
 
 data class AndroidGameUiState(
     val phase: GameScreenPhase = GameScreenPhase.TITLE,
@@ -64,15 +70,17 @@ data class AndroidGameUiState(
     val mapTileStyle: MapTileStyle = MapTileStyle.SATELLITE_ESRI,
     val isSoundMuted: Boolean = false,
     val showMinimap: Boolean = true,
+    val gameSpeed: Int = 1,
+    val screenShake: Float = 0f,
     val touchActionMode: AndroidTouchActionMode = AndroidTouchActionMode.BUILD_OR_INSPECT,
     val squadStance: SquadStance = SquadStance.ATTACK_MOVE,
     val dayNight: DayNightState = DayNightState(),
     val activeDockTab: DockTabCategory = DockTabCategory.DEFENSIVE,
     val selectedBlueprint: DeployableBlueprint = DeployableBlueprint.ROTARY_TURRET,
     val selectedBuildingId: Long? = null,
-    val scrap: Int = 450,
+    val scrap: Int = 460,
     val scrapPerSec: Float = 0f,
-    val fuel: Int = 65,
+    val fuel: Int = 75,
     val fuelPerSec: Float = 1.5f,
     val powerGrid: PowerGridStatus = PowerGridStatus(),
     val unitSupplyUsed: Int = 0,
@@ -86,7 +94,7 @@ data class AndroidGameUiState(
     val primaryHqMaxHp: Float = 1000f,
     val primaryHqCannonAngleRad: Float = 0f,
     val waveNumber: Int = 1,
-    val breathingSecondsRemaining: Int = 12,
+    val breathingSecondsRemaining: Int = 7,
     val playerControlPercent: Int = 14,
     val zombieControlPercent: Int = 86,
     val hqCount: Int = 1,
@@ -97,6 +105,8 @@ data class AndroidGameUiState(
     val squareHqZones: List<SquareTerritoryZone> = emptyList(),
     val resourceNodes: List<MapResourceNode> = emptyList(),
     val districts: List<CityDistrict> = emptyList(),
+    val mapEvents: List<MapEventEntity> = emptyList(),
+    val floatingPopups: List<FloatingPopup> = emptyList(),
     val buildings: List<DefenseBuilding> = emptyList(),
     val units: List<MilitaryUnit> = emptyList(),
     val zombies: List<ZombieHostile> = emptyList(),
@@ -132,6 +142,8 @@ class AndroidGameViewModel(
     val mapTileEngine: NativeMapTileEngine get() = container.mapTileEngine
 
     private var nextEntityId = 1L
+    private var activeStreetGraph: StreetGraph = StreetGraph(emptyList(), emptyList())
+    private var activeStreetGraphSectorId: String? = null
     private var waveSpawnQueue = ArrayDeque<ZombieArchetype>()
     private var spawnedInWave = 0
     private var spawnTimerSec = WaveScalingEngine.INITIAL_PREP_BREATHING_SEC
@@ -139,6 +151,7 @@ class AndroidGameViewModel(
     private var hqCannonCooldownSec = 0f
     private var alertTimerSec = 0f
     private var resourcePulseTimerSec = 0f
+    private var eventSpawnTimerSec = 14f
     private var scrapFracCarry = 0f
     private var fuelFracCarry = 0f
 
@@ -147,6 +160,7 @@ class AndroidGameViewModel(
             container.mapSectorRepository.observeCachedCitySectors().collectLatest { sectors ->
                 _uiState.update { curr ->
                     val active = curr.activeSector ?: sectors.firstOrNull()
+                    if (active != null) ensureStreetGraph(active)
                     val cam = curr.camera ?: active?.let { WorldCamera.forSector(it) }
                     val ctrl = container.roadPathfinder.calculateMapControlPercentage(curr.buildings, true)
                     val baseNodes = if (curr.resourceNodes.isNotEmpty()) {
@@ -193,16 +207,25 @@ class AndroidGameViewModel(
             }
         }
 
-        // 60 FPS Android Game Simulation Loop
+        // 60 FPS Android Game Simulation Loop (respects 1x / 2x Game Speed)
         viewModelScope.launch {
-            val dt = 1f / 60f
+            val baseDt = 1f / 60f
             while (isActive) {
                 delay(16L)
-                if (_uiState.value.phase == GameScreenPhase.PLAYING) {
-                    stepSimulationTick(dt)
+                val curr = _uiState.value
+                if (curr.phase == GameScreenPhase.PLAYING) {
+                    stepSimulationTick(baseDt * curr.gameSpeed.coerceIn(1, 2))
                 }
             }
         }
+    }
+
+    private fun ensureStreetGraph(sector: CitySector): StreetGraph {
+        if (activeStreetGraphSectorId != sector.id) {
+            activeStreetGraph = StreetGraphPathfinder.buildGraph(sector.roads)
+            activeStreetGraphSectorId = sector.id
+        }
+        return activeStreetGraph
     }
 
     private fun computeCityConquestPercent(hqControlPct: Int, districts: List<CityDistrict>): Int {
@@ -250,6 +273,17 @@ class AndroidGameViewModel(
         _uiState.update { it.copy(isSoundMuted = next) }
     }
 
+    fun toggleGameSpeed() {
+        val next = if (_uiState.value.gameSpeed == 1) 2 else 1
+        _uiState.update {
+            it.copy(
+                gameSpeed = next,
+                bannerAlert = "GAME SPEED: ${next}X"
+            )
+        }
+        alertTimerSec = 1.6f
+    }
+
     fun cycleMapTileStyle() {
         val next = _uiState.value.mapTileStyle.next()
         container.mapTileEngine.clearFailedRetryBackoff()
@@ -274,9 +308,9 @@ class AndroidGameViewModel(
             it.copy(
                 squadStance = next,
                 bannerAlert = if (next == SquadStance.HOLD_LINE) {
-                    "SQUAD STANCE: HOLD DEFENSIVE LINE"
+                    "STANCE: HOLD ROAD CHOKEPOINTS"
                 } else {
-                    "SQUAD STANCE: ADVANCE & ASSAULT HIVES"
+                    "STANCE: ADVANCE & ASSAULT HIVES"
                 }
             )
         }
@@ -297,7 +331,7 @@ class AndroidGameViewModel(
         val state = _uiState.value
         val sector = state.activeSector ?: return false
         if (state.units.isEmpty()) {
-            postAlert("TRAIN SQUADS FIRST TO RAID ZOMBIE HIVES")
+            postAlert("TRAIN SQUADS OR HUMVEE FIRST TO RAID HIVES")
             container.soundEngine.play(SfxCue.ALERT_WARN, 0.4f)
             return false
         }
@@ -331,12 +365,14 @@ class AndroidGameViewModel(
         interWaveTimerSec = 0f
         hqCannonCooldownSec = 0f
         resourcePulseTimerSec = 0f
+        eventSpawnTimerSec = 14f
         scrapFracCarry = 0f
         fuelFracCarry = 0f
         alertTimerSec = 4.5f
 
         val ctrl = container.roadPathfinder.calculateMapControlPercentage(emptyList(), true)
         val sector = curr.activeSector
+        if (sector != null) ensureStreetGraph(sector)
         val rawNodes = sector?.resourceNodes?.ifEmpty {
             container.roadPathfinder.generateResourceNodesForSector(sector.id, sector.roads)
         } ?: emptyList()
@@ -357,12 +393,14 @@ class AndroidGameViewModel(
             it.copy(
                 phase = GameScreenPhase.PLAYING,
                 camera = resetCamera ?: it.camera,
+                gameSpeed = 1,
+                screenShake = 0f,
                 touchActionMode = AndroidTouchActionMode.BUILD_OR_INSPECT,
                 squadStance = SquadStance.ATTACK_MOVE,
                 dayNight = DayNightState(),
-                scrap = 450,
+                scrap = 460,
                 scrapPerSec = 0f,
-                fuel = 65,
+                fuel = 75,
                 fuelPerSec = 1.5f,
                 powerGrid = power,
                 unitSupplyUsed = 0,
@@ -371,7 +409,7 @@ class AndroidGameViewModel(
                 primaryHqHp = maxHp,
                 primaryHqMaxHp = maxHp,
                 waveNumber = 1,
-                breathingSecondsRemaining = 12,
+                breathingSecondsRemaining = 7,
                 playerControlPercent = blendedPct,
                 zombieControlPercent = max(0, 100 - blendedPct),
                 hqCount = ctrl.hqCount,
@@ -383,6 +421,8 @@ class AndroidGameViewModel(
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = evalNodes,
                 districts = freshDistricts,
+                mapEvents = emptyList(),
+                floatingPopups = emptyList(),
                 buildings = emptyList(),
                 units = emptyList(),
                 zombies = emptyList(),
@@ -390,7 +430,7 @@ class AndroidGameViewModel(
                 explosions = emptyList(),
                 selectedBuildingId = null,
                 victoryAchieved = false,
-                bannerAlert = "DAY 1: BUILD DEFENSES, TRAIN SQUADS & LIBERATE ALL 6 CITY DISTRICTS!"
+                bannerAlert = "REAL CITY STREETS LOADED · BLOCK ROADS WITH BARRICADES & C4 MINES!"
             )
         }
     }
@@ -467,14 +507,19 @@ class AndroidGameViewModel(
         val sector = state.cachedSectors.firstOrNull { it.id == snap.sectorId }
             ?: state.activeSector
             ?: return false
+        val graph = ensureStreetGraph(sector)
 
         val restoredBuildings = snap.buildings.mapNotNull { sb ->
             val bp = runCatching { DeployableBlueprint.valueOf(sb.blueprintName) }.getOrNull() ?: return@mapNotNull null
+            val roadAngle = if (bp.requiresRoadPlacement) {
+                container.roadPathfinder.projectPointToNearestRoad(sb.normX, sb.normY, sector.roads).roadAngleRad
+            } else 0f
             DefenseBuilding(
                 id = sb.id,
                 blueprint = bp,
                 normX = sb.normX,
                 normY = sb.normY,
+                roadAngleRad = roadAngle,
                 level = sb.level.coerceIn(1, 5),
                 hp = sb.hp.coerceAtLeast(1f),
                 maxHp = sb.maxHp.coerceAtLeast(1f),
@@ -500,12 +545,8 @@ class AndroidGameViewModel(
         val spdMult = troopSpeedMultiplier(state.wallet, restoredDistricts)
         val restoredUnits = snap.units.mapNotNull { su ->
             val ut = runCatching { TrainableUnitType.valueOf(su.unitTypeName) }.getOrNull() ?: return@mapNotNull null
-            val (_, baseDmg, rangePx, fireRate, speed) = when (ut) {
-                TrainableUnitType.RIFLE_SOLDIER -> arrayOf(190f, 18f, 128f, 2.6f, 0.082f)
-                TrainableUnitType.FLAME_SQUAD -> arrayOf(245f, 26f, 102f, 2.2f, 0.076f)
-                TrainableUnitType.HEAVY_SIEGE_TANK -> arrayOf(490f, 58f, 165f, 1.25f, 0.062f)
-            }
-            val path = container.roadPathfinder.computeRoadNetworkPath(su.normX, su.normY, su.rallyX, su.rallyY, sector.roads)
+            val (_, baseDmg, rangePx, fireRate, speed) = unitBaseStats(ut)
+            val path = StreetGraphPathfinder.findStreetPath(graph, su.normX, su.normY, su.rallyX, su.rallyY)
             MilitaryUnit(
                 id = su.id,
                 unitType = ut,
@@ -548,8 +589,9 @@ class AndroidGameViewModel(
         waveSpawnQueue.clear()
         waveSpawnQueue.addAll(container.waveScalingEngine.buildWaveComposition(snap.waveNumber))
         spawnedInWave = 0
-        spawnTimerSec = 6f
+        spawnTimerSec = 5f
         interWaveTimerSec = 0f
+        eventSpawnTimerSec = 14f
         alertTimerSec = 3.5f
 
         container.mapTileEngine.prefetchCitySectorTiles(sector, tileStyle)
@@ -577,7 +619,7 @@ class AndroidGameViewModel(
                 primaryHqHp = snap.primaryHqHp,
                 primaryHqMaxHp = snap.primaryHqMaxHp,
                 waveNumber = snap.waveNumber,
-                breathingSecondsRemaining = 6,
+                breathingSecondsRemaining = 5,
                 playerControlPercent = blendedPct,
                 zombieControlPercent = max(0, 100 - blendedPct),
                 hqCount = ctrl.hqCount,
@@ -589,6 +631,8 @@ class AndroidGameViewModel(
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = evalNodes,
                 districts = restoredDistricts,
+                mapEvents = emptyList(),
+                floatingPopups = emptyList(),
                 buildings = restoredBuildings,
                 units = restoredUnits,
                 zombies = emptyList(),
@@ -600,6 +644,13 @@ class AndroidGameViewModel(
             )
         }
         return true
+    }
+
+    private fun unitBaseStats(ut: TrainableUnitType): Array<Float> = when (ut) {
+        TrainableUnitType.RIFLE_SOLDIER -> arrayOf(190f, 18f, 128f, 2.6f, 0.084f)
+        TrainableUnitType.RECON_HUMVEE -> arrayOf(175f, 16f, 138f, 3.2f, 0.140f)
+        TrainableUnitType.FLAME_SQUAD -> arrayOf(245f, 26f, 102f, 2.2f, 0.078f)
+        TrainableUnitType.HEAVY_SIEGE_TANK -> arrayOf(495f, 58f, 168f, 1.25f, 0.064f)
     }
 
     fun prefetchActiveSectorOffline() {
@@ -738,6 +789,7 @@ class AndroidGameViewModel(
                 centerLat = result.lat,
                 centerLng = result.lng
             )
+            ensureStreetGraph(traced)
             _uiState.update {
                 it.copy(
                     activeSector = traced,
@@ -751,6 +803,7 @@ class AndroidGameViewModel(
     }
 
     fun selectCitySector(sector: CitySector) {
+        ensureStreetGraph(sector)
         _uiState.update {
             it.copy(
                 activeSector = sector,
@@ -789,11 +842,24 @@ class AndroidGameViewModel(
         val state = _uiState.value
         val sector = state.activeSector ?: return false
 
+        // 1. Tapping a live Supply Drop or Survivor SOS beacon ALWAYS dispatches your squads to grab it!
+        val tappedEvent = state.mapEvents.firstOrNull { ev ->
+            hypot((ev.normX - normX) * worldWidthPx, (ev.normY - normY) * worldHeightPx) <= 38f
+        }
+        if (tappedEvent != null && state.units.isNotEmpty()) {
+            _uiState.update { it.copy(squadStance = SquadStance.ATTACK_MOVE) }
+            val dispatched = orderUnitsAlongRealRoads(tappedEvent.normX, tappedEvent.normY)
+            if (dispatched) {
+                postAlert("SQUADS EN ROUTE TO ${tappedEvent.type.shortLabel}!")
+            }
+            return dispatched
+        }
+
         if (state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) {
             return orderUnitsAlongRealRoads(normX, normY)
         }
 
-        // Tap existing building to inspect/upgrade/repair/salvage
+        // 2. Tap existing building to inspect/upgrade/repair/salvage
         val hitBuilding = state.buildings.firstOrNull { b ->
             hypot((b.normX - normX) * worldWidthPx, (b.normY - normY) * worldHeightPx) <= 34f
         }
@@ -805,7 +871,7 @@ class AndroidGameViewModel(
         val bp = state.selectedBlueprint
         if (bp == DeployableBlueprint.ORBITAL_AIRSTRIKE) {
             if (state.scrap < bp.flatCostScrap || state.fuel < bp.costFuel) {
-                postAlert("NEED ${bp.flatCostScrap} SCRAP & ${bp.costFuel} FUEL FOR ORBITAL STRIKE")
+                postAlert("NEED ${bp.flatCostScrap} SCRAP & ${bp.costFuel} FUEL FOR AIRSTRIKE")
                 container.soundEngine.play(SfxCue.ALERT_WARN, 0.45f)
                 return false
             }
@@ -827,6 +893,7 @@ class AndroidGameViewModel(
                     colorArgb = 0xFFF97316L
                 )
             )
+            val popList = mutableListOf<FloatingPopup>()
             val surviving = state.zombies.mapNotNull { z ->
                 val dNorm = hypot(z.normX - normX, z.normY - normY)
                 if (dNorm <= blastNormRadius) {
@@ -838,7 +905,6 @@ class AndroidGameViewModel(
                     } else z.copy(hp = rem)
                 } else z
             }
-            // Orbital strike also damages Zombie Hives in blast radius!
             val updatedDistricts = state.districts.map { d ->
                 if (!d.liberated && !d.hive.destroyed && hypot(d.hive.normX - normX, d.hive.normY - normY) <= blastNormRadius) {
                     val remHp = d.hive.hp - bp.baseDamage * dmgBoost
@@ -848,13 +914,17 @@ class AndroidGameViewModel(
                         bonusGems += 25
                         liberatedBanner = "LIBERATED ${d.name.uppercase()}! (${d.bonusType.shortBadge})"
                         fxList.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, durationSec = 0.65f, colorArgb = 0xFF22C55EL))
+                        popList.add(FloatingPopup(nextEntityId++, d.hive.normX, d.hive.normY, "LIBERATED!", 0xFF22C55EL))
                         d.copy(liberated = true, hive = d.hive.copy(hp = 0f, destroyed = true))
                     } else {
                         d.copy(hive = d.hive.copy(hp = remHp))
                     }
                 } else d
             }
-            container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.8f)
+            if (killScrap > 0) {
+                popList.add(FloatingPopup(nextEntityId++, normX, normY, "+${killScrap}S", 0xFFF59E0BL))
+            }
+            container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.85f)
             val nextWallet = if (bonusGems > 0) state.wallet.copy(gems = state.wallet.gems + bonusGems) else state.wallet
             if (bonusGems > 0) persistWalletSnapshot(nextWallet)
             _uiState.update {
@@ -863,9 +933,11 @@ class AndroidGameViewModel(
                     fuel = it.fuel - bp.costFuel + bonusFuel,
                     wallet = nextWallet,
                     gemsEarnedThisRun = it.gemsEarnedThisRun + bonusGems,
+                    screenShake = 1.0f,
                     zombies = surviving,
                     districts = updatedDistricts,
                     explosions = (it.explosions + fxList).takeLast(45),
+                    floatingPopups = (it.floatingPopups + popList).takeLast(24),
                     zombiesEliminated = it.zombiesEliminated + kills,
                     runScore = it.runScore + kills * 25 + (if (liberatedBanner != null) 350 else 0),
                     bannerAlert = liberatedBanner ?: "ORBITAL NAPALM STRIKE · $kills ELIMINATED"
@@ -907,7 +979,8 @@ class AndroidGameViewModel(
             id = nextEntityId++,
             blueprint = bp,
             normX = placeX,
-            normY = placeY
+            normY = placeY,
+            roadAngleRad = check.snappedAngleRad
         )
         val updatedBuildings = state.buildings + newBuilding
         val ctrl = container.roadPathfinder.calculateMapControlPercentage(updatedBuildings, state.primaryHqHp > 0f)
@@ -916,12 +989,32 @@ class AndroidGameViewModel(
         val (supUsed, supCap) = container.roadPathfinder.computeUnitSupply(updatedBuildings, state.units, state.districts)
         val blendedPct = computeCityConquestPercent(ctrl.playerPercent, state.districts)
 
+        // Dynamically reroute living zombies along real streets when a Barricade/Checkpoint is placed!
+        val graph = ensureStreetGraph(sector)
+        val reroutedZombies = if (bp == DeployableBlueprint.ROAD_BARRICADE || bp == DeployableBlueprint.ROAD_CHECKPOINT) {
+            state.zombies.map { z ->
+                val newPath = StreetGraphPathfinder.findStreetPath(
+                    graph = graph,
+                    startX = z.normX,
+                    startY = z.normY,
+                    targetX = 0.5f,
+                    targetY = 0.5f,
+                    barricades = updatedBuildings,
+                    avoidBarricades = true
+                )
+                z.copy(streetPath = newPath, streetPathIndex = 0)
+            }
+        } else {
+            state.zombies
+        }
+
         container.soundEngine.play(SfxCue.BUILD_PLACE, 0.55f)
         _uiState.update {
             it.copy(
                 scrap = it.scrap - bp.flatCostScrap,
                 fuel = it.fuel - bp.costFuel,
                 buildings = updatedBuildings,
+                zombies = reroutedZombies,
                 resourceNodes = evalNodes,
                 powerGrid = power,
                 unitSupplyUsed = supUsed,
@@ -932,7 +1025,7 @@ class AndroidGameViewModel(
                 hqCount = ctrl.hqCount,
                 squareHqZones = ctrl.squareHqZones,
                 maxBuildingSlots = computeMaxSlots(state.wallet, ctrl.hqCount),
-                bannerAlert = if (power.isLowPower) "LOW POWER (${power.consumed}/${power.produced}) · BUILD POWER GENERATOR" else it.bannerAlert
+                bannerAlert = if (power.isLowPower) "LOW POWER (${power.consumed}/${power.produced}) · BUILD GENERATOR" else it.bannerAlert
             )
         }
         if (power.isLowPower) {
@@ -946,27 +1039,28 @@ class AndroidGameViewModel(
         val state = _uiState.value
         val sector = state.activeSector ?: return false
         if (state.units.isEmpty()) {
-            postAlert("NO ACTIVE UNITS — BUILD BARRACKS OR VEHICLE FACTORY FIRST")
+            postAlert("NO ACTIVE UNITS — BUILD BARRACKS OR TANK PLANT FIRST")
             return false
         }
 
+        val graph = ensureStreetGraph(sector)
         val snapped = container.roadPathfinder.projectPointToNearestRoad(normX, normY, sector.roads)
         val updatedUnits = state.units.mapIndexed { idx, u ->
             val angle = (idx.toDouble() / max(1, state.units.size)) * Math.PI * 2.0
-            val spread = if (state.units.size > 1) 0.014f else 0f
+            val spread = if (state.units.size > 1) 0.012f else 0f
             val destX = snapped.x + (cos(angle) * spread).toFloat()
             val destY = snapped.y + (sin(angle) * spread).toFloat()
-            val roadPath = container.roadPathfinder.computeRoadNetworkPath(
+            val streetPath = StreetGraphPathfinder.findStreetPath(
+                graph = graph,
                 startX = u.normX,
                 startY = u.normY,
                 targetX = destX,
-                targetY = destY,
-                roads = sector.roads
+                targetY = destY
             )
-            val finalPt = roadPath.lastOrNull()
+            val finalPt = streetPath.lastOrNull()
             u.copy(
                 selected = true,
-                roadPath = roadPath,
+                roadPath = streetPath,
                 roadPathIndex = 0,
                 rallyX = finalPt?.x ?: snapped.x,
                 rallyY = finalPt?.y ?: snapped.y
@@ -974,13 +1068,13 @@ class AndroidGameViewModel(
         }
 
         container.soundEngine.play(SfxCue.UNIT_ORDER, 0.55f)
-        alertTimerSec = 2.8f
+        alertTimerSec = 2.5f
         _uiState.update {
             it.copy(
                 units = updatedUnits,
                 rallyPointNormX = snapped.x,
                 rallyPointNormY = snapped.y,
-                bannerAlert = "ORDERED ${updatedUnits.size} UNITS ALONG REAL CITY ROADS"
+                bannerAlert = "ROUTED ${updatedUnits.size} UNITS ALONG REAL CITY STREETS"
             )
         }
         return true
@@ -1014,28 +1108,20 @@ class AndroidGameViewModel(
             return false
         }
 
-        val roadExit = container.roadPathfinder.projectPointToNearestRoad(
-            px = producer.normX,
-            py = producer.normY,
-            roads = sector.roads
-        )
-        val roadPath = container.roadPathfinder.computeRoadNetworkPath(
-            startX = producer.normX,
-            startY = producer.normY,
+        val graph = ensureStreetGraph(sector)
+        val roadExit = container.roadPathfinder.projectPointToNearestRoad(producer.normX, producer.normY, sector.roads)
+        val streetPath = StreetGraphPathfinder.findStreetPath(
+            graph = graph,
+            startX = roadExit.x,
+            startY = roadExit.y,
             targetX = state.rallyPointNormX,
-            targetY = state.rallyPointNormY,
-            roads = sector.roads
+            targetY = state.rallyPointNormY
         )
-        val dest = roadPath.lastOrNull()
+        val dest = streetPath.lastOrNull()
         val hpMult = troopHpMultiplier(state.wallet)
         val dmgMult = damageMultiplier(state.wallet, state.districts)
         val spdMult = troopSpeedMultiplier(state.wallet, state.districts)
-
-        val (baseHp, baseDmg, rangePx, fireRate, speed) = when (unitType) {
-            TrainableUnitType.RIFLE_SOLDIER -> arrayOf(190f, 18f, 128f, 2.6f, 0.082f)
-            TrainableUnitType.FLAME_SQUAD -> arrayOf(245f, 26f, 102f, 2.2f, 0.076f)
-            TrainableUnitType.HEAVY_SIEGE_TANK -> arrayOf(490f, 58f, 165f, 1.25f, 0.062f)
-        }
+        val (baseHp, baseDmg, rangePx, fireRate, speed) = unitBaseStats(unitType)
         val hp = baseHp * hpMult
         val dmg = baseDmg * if (unitType == TrainableUnitType.RIFLE_SOLDIER) 1f else dmgMult
 
@@ -1044,11 +1130,11 @@ class AndroidGameViewModel(
             unitType = unitType,
             ownerBuildingId = producer.id,
             selected = true,
-            normX = producer.normX,
-            normY = producer.normY,
+            normX = roadExit.x,
+            normY = roadExit.y,
             rallyX = dest?.x ?: roadExit.x,
             rallyY = dest?.y ?: roadExit.y,
-            roadPath = roadPath,
+            roadPath = streetPath,
             roadPathIndex = 0,
             hp = hp,
             maxHp = hp,
@@ -1062,7 +1148,7 @@ class AndroidGameViewModel(
         val nextUnits = state.units + created
         val (supUsed, supCap) = container.roadPathfinder.computeUnitSupply(state.buildings, nextUnits, state.districts)
         container.soundEngine.play(SfxCue.UNIT_ORDER, 0.5f)
-        alertTimerSec = 3.0f
+        alertTimerSec = 2.6f
         _uiState.update {
             it.copy(
                 scrap = it.scrap - unitType.costScrap,
@@ -1070,7 +1156,7 @@ class AndroidGameViewModel(
                 units = nextUnits,
                 unitSupplyUsed = supUsed,
                 unitSupplyCap = supCap,
-                bannerAlert = "${unitType.displayName.uppercase()} DEPLOYED ONTO REAL ROAD"
+                bannerAlert = "${unitType.displayName.uppercase()} DEPLOYED ONTO STREET"
             )
         }
         return true
@@ -1238,13 +1324,12 @@ class AndroidGameViewModel(
     private fun stepSimulationTick(dt: Float) {
         val state = _uiState.value
         val sector = state.activeSector ?: return
+        val graph = ensureStreetGraph(sector)
 
         var nextAlert = state.bannerAlert
         if (alertTimerSec > 0f) {
             alertTimerSec = max(0f, alertTimerSec - dt)
-            if (alertTimerSec == 0f) {
-                nextAlert = null
-            }
+            if (alertTimerSec == 0f) nextAlert = null
         }
 
         var scrapEarned = 0
@@ -1252,6 +1337,7 @@ class AndroidGameViewModel(
         var gemsEarned = 0
         var killsThisTick = 0
         var bonusScoreThisTick = 0
+        var nextShake = max(0f, state.screenShake - dt * 2.4f)
         var baseHp = state.primaryHqHp
         var wave = state.waveNumber
 
@@ -1259,6 +1345,10 @@ class AndroidGameViewModel(
         val buildingsMutable = state.buildings.toMutableList()
         val unitsMutable = state.units.toMutableList()
         val districtsMutable = state.districts.toMutableList()
+        val eventsMutable = state.mapEvents.mapNotNull { ev ->
+            val rem = ev.secondsRemaining - dt
+            if (rem <= 0f) null else ev.copy(secondsRemaining = rem)
+        }.toMutableList()
         val newProjectiles = state.projectiles.mapNotNull { p ->
             val nextP = p.progress + dt / p.durationSec.coerceAtLeast(0.04f)
             if (nextP >= 1f) null else p.copy(progress = nextP)
@@ -1267,6 +1357,16 @@ class AndroidGameViewModel(
             val nextE = e.progress + dt / e.durationSec.coerceAtLeast(0.08f)
             if (nextE >= 1f) null else e.copy(progress = nextE)
         }.toMutableList()
+        val newPopups = state.floatingPopups.mapNotNull { fp ->
+            val nextP = fp.progress + dt / fp.durationSec.coerceAtLeast(0.3f)
+            if (nextP >= 1f) null else fp.copy(progress = nextP)
+        }.toMutableList()
+
+        fun addPopup(x: Float, y: Float, text: String, color: Long) {
+            if (newPopups.size < 28) {
+                newPopups.add(FloatingPopup(nextEntityId++, x, y, text, color))
+            }
+        }
 
         // 0A. Advance Day / Night Cycle
         var nextDayNight = state.dayNight.copy(phaseElapsedSec = state.dayNight.phaseElapsedSec + dt)
@@ -1278,8 +1378,9 @@ class AndroidGameViewModel(
                     phaseElapsedSec = 0f,
                     phaseDurationSec = DayNightState.NIGHT_DURATION_SEC
                 )
-                nextAlert = "BLOOD MOON NIGHT ${nextDayNight.dayNumber}: HIVES SURGING!"
+                nextAlert = "BLOOD MOON NIGHT ${nextDayNight.dayNumber}: HORDE SURGE!"
                 alertTimerSec = 3.5f
+                nextShake = max(nextShake, 0.45f)
                 container.soundEngine.play(SfxCue.ALERT_WARN, 0.65f)
             } else {
                 val nextDay = nextDayNight.dayNumber + 1
@@ -1289,10 +1390,10 @@ class AndroidGameViewModel(
                     phaseElapsedSec = 0f,
                     phaseDurationSec = DayNightState.DAY_DURATION_SEC
                 )
-                scrapEarned += 90
-                fuelEarned += 20
+                scrapEarned += 100
+                fuelEarned += 22
                 gemsEarned += 12
-                nextAlert = "DAWN OF DAY $nextDay · +90 SCRAP · +20 FUEL · +12 GEMS"
+                nextAlert = "DAWN OF DAY $nextDay · +100 SCRAP · +22 FUEL"
                 alertTimerSec = 3.5f
                 container.soundEngine.play(SfxCue.BUILD_PLACE, 0.6f)
             }
@@ -1305,20 +1406,91 @@ class AndroidGameViewModel(
         val hasFieldMedic = districtsMutable.any { it.liberated && it.bonusType == DistrictBonusType.FIELD_MEDIC }
         val hasFuelSurge = districtsMutable.any { it.liberated && it.bonusType == DistrictBonusType.FUEL_SURGE }
 
-        // Field Medic district bonus: passively heal units & buildings
         if (hasFieldMedic) {
             val heal = 8f * dt
             for (i in unitsMutable.indices) {
                 val u = unitsMutable[i]
-                if (u.hp > 0f && u.hp < u.maxHp) {
-                    unitsMutable[i] = u.copy(hp = min(u.maxHp, u.hp + heal))
-                }
+                if (u.hp > 0f && u.hp < u.maxHp) unitsMutable[i] = u.copy(hp = min(u.maxHp, u.hp + heal))
             }
             for (i in buildingsMutable.indices) {
                 val b = buildingsMutable[i]
-                if (b.hp > 0f && b.buildProgress >= 1f && b.hp < b.maxHp) {
-                    buildingsMutable[i] = b.copy(hp = min(b.maxHp, b.hp + heal))
+                if (b.hp > 0f && b.buildProgress >= 1f && b.hp < b.maxHp) buildingsMutable[i] = b.copy(hp = min(b.maxHp, b.hp + heal))
+            }
+        }
+
+        // 0B. Dynamic Map Events (Helicopter Supply Drops & Survivor SOS Rescues on Real Streets!)
+        eventSpawnTimerSec -= dt
+        if (eventSpawnTimerSec <= 0f && eventsMutable.size < 2 && graph.nodes.isNotEmpty()) {
+            eventSpawnTimerSec = 26f
+            val candidateNodes = graph.nodes.filter {
+                val d = hypot(it.x - 0.5f, it.y - 0.5f)
+                d in 0.22f..0.44f
+            }
+            val chosen = (if (candidateNodes.isNotEmpty()) candidateNodes else graph.nodes).random(Random)
+            val evType = if (Random.nextFloat() < 0.58f) MapEventType.HELICOPTER_SUPPLY_DROP else MapEventType.SURVIVOR_SOS
+            eventsMutable.add(
+                MapEventEntity(
+                    id = nextEntityId++,
+                    type = evType,
+                    normX = chosen.x,
+                    normY = chosen.y,
+                    secondsRemaining = 32f,
+                    maxSeconds = 32f
+                )
+            )
+            nextAlert = if (evType == MapEventType.HELICOPTER_SUPPLY_DROP) {
+                "SUPPLY DROP LANDED! TAP CRATE TO SEND SQUADS (+240S +45F)"
+            } else {
+                "SURVIVOR SOS DETECTED! TAP BLUE BEACON TO RESCUE FREE SQUAD!"
+            }
+            alertTimerSec = 3.8f
+            container.soundEngine.play(SfxCue.UNIT_ORDER, 0.65f)
+        }
+
+        // Check if any player unit reached a Supply Drop or Survivor SOS event!
+        for (evIdx in eventsMutable.indices.reversed()) {
+            val ev = eventsMutable[evIdx]
+            val claimed = unitsMutable.any { u -> u.hp > 0f && hypot(u.normX - ev.normX, u.normY - ev.normY) <= 0.065f }
+            if (claimed) {
+                eventsMutable.removeAt(evIdx)
+                if (ev.type == MapEventType.HELICOPTER_SUPPLY_DROP) {
+                    scrapEarned += 240
+                    fuelEarned += 45
+                    gemsEarned += 15
+                    bonusScoreThisTick += 200
+                    addPopup(ev.normX, ev.normY, "+240S +45F!", 0xFFF59E0BL)
+                    newExplosions.add(VisualExplosion(nextEntityId++, ev.normX, ev.normY, 0.08f, durationSec = 0.45f, colorArgb = 0xFFF59E0BL))
+                    nextAlert = "SUPPLY DROP SECURED: +240 SCRAP · +45 FUEL · +15 GEMS!"
+                } else {
+                    scrapEarned += 80
+                    bonusScoreThisTick += 180
+                    val hp = 190f * troopHpMultiplier(state.wallet)
+                    val path = StreetGraphPathfinder.findStreetPath(graph, ev.normX, ev.normY, state.rallyPointNormX, state.rallyPointNormY)
+                    unitsMutable.add(
+                        MilitaryUnit(
+                            id = nextEntityId++,
+                            unitType = TrainableUnitType.RIFLE_SOLDIER,
+                            ownerBuildingId = null,
+                            selected = true,
+                            normX = ev.normX,
+                            normY = ev.normY,
+                            rallyX = state.rallyPointNormX,
+                            rallyY = state.rallyPointNormY,
+                            roadPath = path,
+                            hp = hp,
+                            maxHp = hp,
+                            rangePx = 128f,
+                            damage = 18f,
+                            fireRatePerSec = 2.6f,
+                            speedNormPerSec = 0.084f * troopSpeedMultiplier(state.wallet, districtsMutable)
+                        )
+                    )
+                    addPopup(ev.normX, ev.normY, "SQUAD RESCUED!", 0xFF38BDF8L)
+                    newExplosions.add(VisualExplosion(nextEntityId++, ev.normX, ev.normY, 0.08f, durationSec = 0.45f, colorArgb = 0xFF38BDF8L))
+                    nextAlert = "SURVIVORS RESCUED! +1 FREE RIFLE SQUAD · +80 SCRAP"
                 }
+                alertTimerSec = 3.5f
+                container.soundEngine.play(SfxCue.BUILD_PLACE, 0.7f)
             }
         }
 
@@ -1341,7 +1513,7 @@ class AndroidGameViewModel(
         val techFireBoost = if (hasTechLab) 1.15f else 1.0f
         val effectiveFireMult = powerGrid.efficiencyMultiplier * techFireBoost
 
-        // 0B. Passive Resource Node, Base & District Fuel Income
+        // 0C. Passive Income
         var nodeScrapRate = 0f
         var fuelRate = 1.5f + if (hasFuelSurge) 3.5f else 0f
         for (node in evalNodes) {
@@ -1370,7 +1542,58 @@ class AndroidGameViewModel(
             }
         }
 
-        // 1A. Outer Wave Spawning (faster during Blood Moon Night!)
+        fun createGraphZombie(arch: ZombieArchetype, spawnX: Float, spawnY: Float, roadIdx: Int, waveProf: com.sectorzero.citydefense.domain.usecase.WaveScalingProfile, speedBoost: Float): ZombieHostile {
+            val zHp = when (arch) {
+                ZombieArchetype.WALKER -> 74f
+                ZombieArchetype.RUNNER -> 48f
+                ZombieArchetype.SPITTER -> 64f
+                ZombieArchetype.JUGGERNAUT -> 280f
+                ZombieArchetype.SIEGE_TITAN -> 740f
+            } * waveProf.hpMultiplier
+            val zSpd = when (arch) {
+                ZombieArchetype.WALKER -> 0.056f
+                ZombieArchetype.RUNNER -> 0.098f
+                ZombieArchetype.SPITTER -> 0.050f
+                ZombieArchetype.JUGGERNAUT -> 0.036f
+                ZombieArchetype.SIEGE_TITAN -> 0.030f
+            } * waveProf.speedMultiplier * speedBoost
+            val zDmg = when (arch) {
+                ZombieArchetype.SIEGE_TITAN -> 52f
+                ZombieArchetype.JUGGERNAUT -> 32f
+                else -> 18f
+            } * waveProf.damageMultiplier
+            val reward = when (arch) {
+                ZombieArchetype.SIEGE_TITAN -> 130
+                ZombieArchetype.JUGGERNAUT -> 44
+                else -> 15
+            }
+            val streetPath = StreetGraphPathfinder.findStreetPath(
+                graph = graph,
+                startX = spawnX,
+                startY = spawnY,
+                targetX = 0.5f,
+                targetY = 0.5f,
+                barricades = buildingsMutable,
+                avoidBarricades = true
+            )
+            return ZombieHostile(
+                id = nextEntityId++,
+                archetype = arch,
+                normX = spawnX,
+                normY = spawnY,
+                hp = zHp,
+                maxHp = zHp,
+                speedNormPerSec = zSpd,
+                damage = zDmg,
+                scrapReward = reward,
+                roadIndex = roadIdx,
+                waypointIndex = 1,
+                streetPath = streetPath,
+                streetPathIndex = 0
+            )
+        }
+
+        // 1A. Outer Wave Spawning (with Siege Titan Bosses every 3rd wave!)
         val waveProfile = container.waveScalingEngine.getWaveScaling(wave)
         val nightSpeedBoost = if (isNight) 1.18f else 1.0f
         val nightSpawnRate = if (isNight) 1.45f else 1.0f
@@ -1379,40 +1602,19 @@ class AndroidGameViewModel(
             if (spawnTimerSec <= 0f) {
                 val arch = waveSpawnQueue.removeFirst()
                 val origin = container.waveScalingEngine.createOuterRoadZombieSpawn(spawnedInWave++, sector)
-                val baseZombieHp = when (arch) {
-                    ZombieArchetype.WALKER -> 74f
-                    ZombieArchetype.RUNNER -> 48f
-                    ZombieArchetype.SPITTER -> 64f
-                    ZombieArchetype.JUGGERNAUT -> 275f
-                } * waveProfile.hpMultiplier
-                val baseSpeed = when (arch) {
-                    ZombieArchetype.WALKER -> 0.052f
-                    ZombieArchetype.RUNNER -> 0.092f
-                    ZombieArchetype.SPITTER -> 0.048f
-                    ZombieArchetype.JUGGERNAUT -> 0.032f
-                } * waveProfile.speedMultiplier * nightSpeedBoost
-
-                zombiesMutable.add(
-                    ZombieHostile(
-                        id = nextEntityId++,
-                        archetype = arch,
-                        normX = origin.x,
-                        normY = origin.y,
-                        hp = baseZombieHp,
-                        maxHp = baseZombieHp,
-                        speedNormPerSec = baseSpeed,
-                        damage = 18f * waveProfile.damageMultiplier,
-                        scrapReward = if (arch == ZombieArchetype.JUGGERNAUT) 42 else 14,
-                        roadIndex = origin.roadIndex,
-                        waypointIndex = 1
-                    )
-                )
+                zombiesMutable.add(createGraphZombie(arch, origin.x, origin.y, origin.roadIndex, waveProfile, nightSpeedBoost))
+                if (arch == ZombieArchetype.SIEGE_TITAN) {
+                    nextAlert = "⚠ SIEGE TITAN BOSS INCOMING ON STREET!"
+                    alertTimerSec = 4.0f
+                    nextShake = max(nextShake, 0.7f)
+                    container.soundEngine.play(SfxCue.ALERT_WARN, 0.8f)
+                }
                 spawnTimerSec = waveProfile.spawnIntervalSec
             }
         } else if (zombiesMutable.isEmpty()) {
             if (interWaveTimerSec == 0f) {
                 scrapEarned += (waveProfile.waveClearScrapBonus * salvageMult).roundToInt()
-                fuelEarned += 18 + wave * 3
+                fuelEarned += 20 + wave * 3
                 gemsEarned += waveProfile.waveClearGemsBonus
             }
             interWaveTimerSec += dt
@@ -1420,45 +1622,44 @@ class AndroidGameViewModel(
                 wave += 1
                 waveSpawnQueue.addAll(container.waveScalingEngine.buildWaveComposition(wave))
                 spawnedInWave = 0
-                spawnTimerSec = 1.2f
+                spawnTimerSec = 1.0f
                 interWaveTimerSec = 0f
             }
         }
 
-        // 1B. Surviving Zombie Hives Spawn Local Street Patrols (surging at Night!)
+        // 1B. Zombie Hives Spawn Real-Street Patrols
         for (dIdx in districtsMutable.indices) {
             val d = districtsMutable[dIdx]
             if (d.liberated || d.hive.destroyed) continue
-            val nextCd = d.hive.spawnCooldownSec - dt * (if (isNight) 1.85f else 0.75f)
-            if (nextCd <= 0f && zombiesMutable.size < 42 && sector.roads.isNotEmpty()) {
+            val nextCd = d.hive.spawnCooldownSec - dt * (if (isNight) 1.9f else 0.85f)
+            if (nextCd <= 0f && zombiesMutable.size < 44 && sector.roads.isNotEmpty()) {
                 val proj = container.roadPathfinder.projectPointToNearestRoad(d.hive.normX, d.hive.normY, sector.roads)
                 val arch = when {
                     d.hive.tier >= 3 && isNight -> ZombieArchetype.SPITTER
                     d.hive.tier >= 2 -> ZombieArchetype.RUNNER
                     else -> ZombieArchetype.WALKER
                 }
-                val zHp = (if (arch == ZombieArchetype.RUNNER) 50f else 72f) * waveProfile.hpMultiplier
-                val zSpd = (if (arch == ZombieArchetype.RUNNER) 0.088f else 0.050f) * nightSpeedBoost
-                zombiesMutable.add(
-                    ZombieHostile(
-                        id = nextEntityId++,
-                        archetype = arch,
-                        normX = proj.x,
-                        normY = proj.y,
-                        hp = zHp,
-                        maxHp = zHp,
-                        speedNormPerSec = zSpd,
-                        damage = 16f * waveProfile.damageMultiplier,
-                        scrapReward = 12,
-                        roadIndex = proj.roadIndex,
-                        waypointIndex = min(proj.segmentIndex + 1, sector.roads[proj.roadIndex].waypoints.size - 1)
-                    )
-                )
-                districtsMutable[dIdx] = d.copy(
-                    hive = d.hive.copy(spawnCooldownSec = max(6.5f, 15f - d.hive.tier * 2f))
-                )
+                zombiesMutable.add(createGraphZombie(arch, proj.x, proj.y, proj.roadIndex, waveProfile, nightSpeedBoost))
+                districtsMutable[dIdx] = d.copy(hive = d.hive.copy(spawnCooldownSec = max(6f, 14f - d.hive.tier * 2f)))
             } else {
                 districtsMutable[dIdx] = d.copy(hive = d.hive.copy(spawnCooldownSec = nextCd))
+            }
+        }
+
+        fun onZombieKilled(z: ZombieHostile) {
+            val gain = (z.scrapReward * salvageMult).roundToInt()
+            scrapEarned += gain
+            killsThisTick++
+            if (z.archetype == ZombieArchetype.SIEGE_TITAN) {
+                fuelEarned += 25
+                gemsEarned += 20
+                bonusScoreThisTick += 400
+                nextShake = max(nextShake, 0.85f)
+                addPopup(z.normX, z.normY, "BOSS +${gain}S +20G!", 0xFFFDE047L)
+                newExplosions.add(VisualExplosion(nextEntityId++, z.normX, z.normY, 0.11f, durationSec = 0.55f, colorArgb = 0xFFF97316L))
+                container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.85f)
+            } else {
+                addPopup(z.normX, z.normY, "+${gain}S", 0xFFF59E0BL)
             }
         }
 
@@ -1467,33 +1668,57 @@ class AndroidGameViewModel(
             if (d.liberated || d.hive.destroyed) return
             val remHp = d.hive.hp - amount
             if (remHp <= 0f) {
-                districtsMutable[dIdx] = d.copy(
-                    liberated = true,
-                    hive = d.hive.copy(hp = 0f, destroyed = true)
-                )
+                districtsMutable[dIdx] = d.copy(liberated = true, hive = d.hive.copy(hp = 0f, destroyed = true))
                 scrapEarned += 150
                 fuelEarned += 35
                 gemsEarned += 25
                 bonusScoreThisTick += 350
+                nextShake = max(nextShake, 0.9f)
                 nextAlert = "LIBERATED ${d.name.uppercase()}! (${d.bonusType.shortBadge})"
                 alertTimerSec = 4.0f
-                newExplosions.add(
-                    VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, durationSec = 0.65f, colorArgb = 0xFF22C55EL)
-                )
+                addPopup(d.hive.normX, d.hive.normY, "LIBERATED!", 0xFF22C55EL)
+                newExplosions.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, durationSec = 0.65f, colorArgb = 0xFF22C55EL))
                 container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.85f)
             } else {
                 districtsMutable[dIdx] = d.copy(hive = d.hive.copy(hp = remHp))
             }
         }
 
-        // 2. Advance Buildings (Construction, Refineries, Turrets attacking Zombies & Hives)
+        // 2. Advance Buildings (Construction, Refineries, C4 Road Minefields, Turrets & Checkpoints)
         var refineryScrapRate = 0f
         for (bIdx in buildingsMutable.indices) {
             val b = buildingsMutable[bIdx]
             if (b.hp <= 0f) continue
             if (b.buildProgress < 1f) {
                 val buildSpeed = if (powerGrid.isLowPower) 0.7f else 1.0f
-                buildingsMutable[bIdx] = b.copy(buildProgress = min(1f, b.buildProgress + (dt * buildSpeed) / 2.2f))
+                buildingsMutable[bIdx] = b.copy(buildProgress = min(1f, b.buildProgress + (dt * buildSpeed) / 1.9f))
+                continue
+            }
+
+            // C4 Road Minefield ambush detonation!
+            if (b.blueprint == DeployableBlueprint.ROAD_MINEFIELD) {
+                val triggered = zombiesMutable.any { z -> hypot(z.normX - b.normX, z.normY - b.normY) <= 0.036f }
+                if (triggered) {
+                    val blastR = b.blueprint.splashRadiusNorm
+                    val dealt = b.blueprint.baseDamage * (1f + (b.level - 1) * 0.25f) * dmgMult
+                    for (zIdx in zombiesMutable.indices.reversed()) {
+                        val z = zombiesMutable[zIdx]
+                        if (hypot(z.normX - b.normX, z.normY - b.normY) <= blastR) {
+                            val rem = z.hp - dealt
+                            if (rem <= 0f) {
+                                onZombieKilled(z)
+                                zombiesMutable.removeAt(zIdx)
+                            } else {
+                                zombiesMutable[zIdx] = z.copy(hp = rem)
+                            }
+                        }
+                    }
+                    buildingsMutable[bIdx] = b.copy(hp = 0f)
+                    nextShake = max(nextShake, 0.75f)
+                    addPopup(b.normX, b.normY, "C4 BOOM!", 0xFFF97316L)
+                    newExplosions.add(VisualExplosion(nextEntityId++, b.normX, b.normY, blastR, durationSec = 0.48f, colorArgb = 0xFFF97316L))
+                    container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.85f)
+                }
                 continue
             }
 
@@ -1536,42 +1761,22 @@ class AndroidGameViewModel(
                     val target = zombiesMutable[targetIdx]
                     val splashR = b.blueprint.splashRadiusNorm
                     newProjectiles.add(
-                        VisualProjectile(
-                            id = nextEntityId++,
-                            startX = b.normX,
-                            startY = b.normY,
-                            endX = target.normX,
-                            endY = target.normY,
-                            durationSec = if (style == ProjectileStyle.MORTAR_SHELL) 0.28f else 0.14f,
-                            style = style
-                        )
+                        VisualProjectile(nextEntityId++, b.normX, b.normY, target.normX, target.normY, durationSec = if (style == ProjectileStyle.MORTAR_SHELL) 0.28f else 0.14f, style = style)
                     )
                     if (splashR > 0f) {
                         val isCryo = b.blueprint == DeployableBlueprint.CRYO_EMP_PYLON
-                        newExplosions.add(
-                            VisualExplosion(
-                                id = nextEntityId++,
-                                normX = target.normX,
-                                normY = target.normY,
-                                maxRadiusNorm = splashR,
-                                durationSec = if (isCryo) 0.30f else 0.40f,
-                                colorArgb = if (isCryo) 0xFF38BDF8L else 0xFFF97316L
-                            )
-                        )
+                        if (!isCryo) nextShake = max(nextShake, 0.28f)
+                        newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, splashR, durationSec = if (isCryo) 0.30f else 0.40f, colorArgb = if (isCryo) 0xFF38BDF8L else 0xFFF97316L))
                         container.soundEngine.play(if (isCryo) SfxCue.TURRET_SHOT else SfxCue.MORTAR_BOOM, 0.55f)
                         for (zIdx in zombiesMutable.indices.reversed()) {
                             val z = zombiesMutable[zIdx]
                             if (hypot(z.normX - target.normX, z.normY - target.normY) <= splashR) {
                                 val remHp = z.hp - dealt
                                 if (remHp <= 0f) {
-                                    scrapEarned += (z.scrapReward * salvageMult).roundToInt()
-                                    killsThisTick++
+                                    onZombieKilled(z)
                                     zombiesMutable.removeAt(zIdx)
                                 } else {
-                                    zombiesMutable[zIdx] = z.copy(
-                                        hp = remHp,
-                                        slowTimer = if (isCryo) 2.5f else z.slowTimer
-                                    )
+                                    zombiesMutable[zIdx] = z.copy(hp = remHp, slowTimer = if (isCryo) 2.5f else z.slowTimer)
                                 }
                             }
                         }
@@ -1579,8 +1784,7 @@ class AndroidGameViewModel(
                         container.soundEngine.play(SfxCue.TURRET_SHOT, 0.35f)
                         val remHp = target.hp - dealt
                         if (remHp <= 0f) {
-                            scrapEarned += (target.scrapReward * salvageMult).roundToInt()
-                            killsThisTick++
+                            onZombieKilled(target)
                             newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, 0.024f, durationSec = 0.22f, colorArgb = 0xFFEF4444L))
                             container.soundEngine.play(SfxCue.ZOMBIE_POP, 0.3f)
                             zombiesMutable.removeAt(targetIdx)
@@ -1594,9 +1798,7 @@ class AndroidGameViewModel(
                     )
                 } else {
                     val hive = districtsMutable[hiveIdx].hive
-                    newProjectiles.add(
-                        VisualProjectile(nextEntityId++, b.normX, b.normY, hive.normX, hive.normY, durationSec = 0.16f, style = style)
-                    )
+                    newProjectiles.add(VisualProjectile(nextEntityId++, b.normX, b.normY, hive.normX, hive.normY, durationSec = 0.16f, style = style))
                     container.soundEngine.play(SfxCue.TURRET_SHOT, 0.35f)
                     damageHiveAtIndex(hiveIdx, dealt)
                     buildingsMutable[bIdx] = b.copy(
@@ -1609,13 +1811,10 @@ class AndroidGameViewModel(
             }
         }
 
-        // 3. Primary HQ Auto-Cannon at (0.5, 0.5)
+        // 3. Primary HQ Auto-Cannon
         hqCannonCooldownSec = max(0f, hqCannonCooldownSec - dt)
         var hqAngle = state.primaryHqCannonAngleRad
-        val hqRangeNorm = 0.18f
-        val hqTargetIdx = zombiesMutable.indexOfFirst { z ->
-            hypot(z.normX - 0.5f, z.normY - 0.5f) <= hqRangeNorm
-        }
+        val hqTargetIdx = zombiesMutable.indexOfFirst { z -> hypot(z.normX - 0.5f, z.normY - 0.5f) <= 0.18f }
         if (hqTargetIdx >= 0) {
             val z = zombiesMutable[hqTargetIdx]
             hqAngle = atan2(z.normY - 0.5f, z.normX - 0.5f)
@@ -1625,8 +1824,7 @@ class AndroidGameViewModel(
                 container.soundEngine.play(SfxCue.TURRET_SHOT, 0.35f)
                 val rem = z.hp - (24f + (fortLvl - 1) * 4f) * dmgMult
                 if (rem <= 0f) {
-                    scrapEarned += (z.scrapReward * salvageMult).roundToInt()
-                    killsThisTick++
+                    onZombieKilled(z)
                     zombiesMutable.removeAt(hqTargetIdx)
                 } else {
                     zombiesMutable[hqTargetIdx] = z.copy(hp = rem)
@@ -1634,7 +1832,7 @@ class AndroidGameViewModel(
             }
         }
 
-        // 4. Advance Friendly Military Units (respects SquadStance & assaults Zombies + Zombie Hives!)
+        // 4. Advance Friendly Military Units (with Veterancy Rank-Ups!)
         val allowMarch = state.squadStance == SquadStance.ATTACK_MOVE
         for (uIdx in unitsMutable.indices) {
             val u = unitsMutable[uIdx]
@@ -1644,6 +1842,9 @@ class AndroidGameViewModel(
             var ny = u.normY
             var nextIdx = u.roadPathIndex
             var heading = u.headingRad
+            var curKills = u.kills
+            var curHp = u.hp
+            var curMaxHp = u.maxHp
 
             if (allowMarch && wp != null) {
                 val dx = wp.x - nx
@@ -1661,9 +1862,7 @@ class AndroidGameViewModel(
 
             var cd = max(0f, u.cooldown - dt)
             val unitRangeNorm = u.rangePx / 1000f
-            val zIdx = zombiesMutable.indexOfFirst { z ->
-                hypot(z.normX - nx, z.normY - ny) <= unitRangeNorm
-            }
+            val zIdx = zombiesMutable.indexOfFirst { z -> hypot(z.normX - nx, z.normY - ny) <= unitRangeNorm }
             val hiveIdx = if (zIdx < 0) {
                 districtsMutable.indexOfFirst { d ->
                     !d.liberated && !d.hive.destroyed && hypot(d.hive.normX - nx, d.hive.normY - ny) <= unitRangeNorm
@@ -1671,11 +1870,13 @@ class AndroidGameViewModel(
             } else -1
 
             if ((zIdx >= 0 || hiveIdx >= 0) && cd <= 0f) {
+                val prevVet = u.veteranRank
+                val unitDmg = u.effectiveDamage()
                 cd = 1f / (u.fireRatePerSec * techFireBoost)
                 val style = when (u.unitType) {
                     TrainableUnitType.FLAME_SQUAD -> ProjectileStyle.FLAME_STREAM
                     TrainableUnitType.HEAVY_SIEGE_TANK -> ProjectileStyle.MORTAR_SHELL
-                    TrainableUnitType.RIFLE_SOLDIER -> ProjectileStyle.BULLET
+                    TrainableUnitType.RIFLE_SOLDIER, TrainableUnitType.RECON_HUMVEE -> ProjectileStyle.BULLET
                 }
 
                 if (zIdx >= 0) {
@@ -1685,7 +1886,7 @@ class AndroidGameViewModel(
                     val unitSplash = when (u.unitType) {
                         TrainableUnitType.FLAME_SQUAD -> 0.052f
                         TrainableUnitType.HEAVY_SIEGE_TANK -> 0.032f
-                        TrainableUnitType.RIFLE_SOLDIER -> 0f
+                        else -> 0f
                     }
                     if (unitSplash > 0f) {
                         newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, unitSplash, durationSec = 0.28f, colorArgb = 0xFFF97316L))
@@ -1693,10 +1894,10 @@ class AndroidGameViewModel(
                         for (kIdx in zombiesMutable.indices.reversed()) {
                             val zk = zombiesMutable[kIdx]
                             if (hypot(zk.normX - target.normX, zk.normY - target.normY) <= unitSplash) {
-                                val rem = zk.hp - u.damage
+                                val rem = zk.hp - unitDmg
                                 if (rem <= 0f) {
-                                    scrapEarned += (zk.scrapReward * salvageMult).roundToInt()
-                                    killsThisTick++
+                                    onZombieKilled(zk)
+                                    curKills++
                                     zombiesMutable.removeAt(kIdx)
                                 } else {
                                     zombiesMutable[kIdx] = zk.copy(hp = rem)
@@ -1704,10 +1905,10 @@ class AndroidGameViewModel(
                             }
                         }
                     } else {
-                        val rem = target.hp - u.damage
+                        val rem = target.hp - unitDmg
                         if (rem <= 0f) {
-                            scrapEarned += (target.scrapReward * salvageMult).roundToInt()
-                            killsThisTick++
+                            onZombieKilled(target)
+                            curKills++
                             zombiesMutable.removeAt(zIdx)
                         } else {
                             zombiesMutable[zIdx] = target.copy(hp = rem)
@@ -1719,7 +1920,14 @@ class AndroidGameViewModel(
                     newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, hive.normX, hive.normY, durationSec = 0.16f, style = style))
                     newExplosions.add(VisualExplosion(nextEntityId++, hive.normX, hive.normY, 0.035f, durationSec = 0.24f, colorArgb = 0xFFF97316L))
                     container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
-                    damageHiveAtIndex(hiveIdx, u.damage * 1.15f)
+                    damageHiveAtIndex(hiveIdx, unitDmg * 1.15f)
+                }
+
+                val updatedUnitCheck = u.copy(kills = curKills)
+                if (updatedUnitCheck.veteranRank > prevVet) {
+                    curMaxHp *= 1.15f
+                    curHp = min(curMaxHp, curHp + curMaxHp * 0.35f)
+                    addPopup(nx, ny, "★ VET ${updatedUnitCheck.veteranRank}!", 0xFFFDE047L)
                 }
             }
 
@@ -1728,18 +1936,22 @@ class AndroidGameViewModel(
                 normY = ny,
                 roadPathIndex = nextIdx,
                 cooldown = cd,
-                headingRad = heading
+                headingRad = heading,
+                kills = curKills,
+                hp = curHp,
+                maxHp = curMaxHp
             )
         }
 
-        // 5. Advance Zombies & Two-Way Combat
+        // 5. Advance Zombies Along Real A* Street Graph & Two-Way Combat
         val marchedZombies = zombiesMutable.mapNotNull { z ->
             val slowFactor = if (z.slowTimer > 0f) 0.45f else 1f
             val nextSlow = max(0f, z.slowTimer - dt)
             var atkCd = max(0f, z.attackCooldown - dt)
 
+            // Priority 1: Blocking Road Barricade or Armored Road Checkpoint
             val barIdx = buildingsMutable.indexOfFirst { b ->
-                b.hp > 0f && b.blueprint == DeployableBlueprint.ROAD_BARRICADE &&
+                b.hp > 0f && (b.blueprint == DeployableBlueprint.ROAD_BARRICADE || b.blueprint == DeployableBlueprint.ROAD_CHECKPOINT) &&
                     hypot(b.normX - z.normX, b.normY - z.normY) <= 0.036f
             }
             if (barIdx >= 0) {
@@ -1748,6 +1960,7 @@ class AndroidGameViewModel(
                     val nextHp = bar.hp - z.damage
                     buildingsMutable[barIdx] = bar.copy(hp = nextHp)
                     atkCd = 0.85f
+                    if (z.archetype == ZombieArchetype.SIEGE_TITAN) nextShake = max(nextShake, 0.35f)
                     if (nextHp <= 0f) {
                         newExplosions.add(VisualExplosion(nextEntityId++, bar.normX, bar.normY, 0.045f, colorArgb = 0xFFEF4444L))
                         container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.5f)
@@ -1756,6 +1969,7 @@ class AndroidGameViewModel(
                 return@mapNotNull z.copy(slowTimer = nextSlow, attackCooldown = atkCd)
             }
 
+            // Priority 2: Blocking Friendly Squad / Humvee / Tank
             val uIdx = unitsMutable.indexOfFirst { u ->
                 u.hp > 0f && hypot(u.normX - z.normX, u.normY - z.normY) <= 0.044f
             }
@@ -1772,19 +1986,16 @@ class AndroidGameViewModel(
                 return@mapNotNull z.copy(slowTimer = nextSlow, attackCooldown = atkCd)
             }
 
+            // Priority 3: Spitter Ranged Acid
             if (z.archetype == ZombieArchetype.SPITTER && atkCd <= 0f) {
-                val rangedUnitIdx = unitsMutable.indexOfFirst { u ->
-                    u.hp > 0f && hypot(u.normX - z.normX, u.normY - z.normY) <= 0.115f
-                }
+                val rangedUnitIdx = unitsMutable.indexOfFirst { u -> u.hp > 0f && hypot(u.normX - z.normX, u.normY - z.normY) <= 0.115f }
                 if (rangedUnitIdx >= 0) {
                     val u = unitsMutable[rangedUnitIdx]
                     unitsMutable[rangedUnitIdx] = u.copy(hp = u.hp - z.damage * 0.55f)
                     newProjectiles.add(VisualProjectile(nextEntityId++, z.normX, z.normY, u.normX, u.normY, durationSec = 0.22f, style = ProjectileStyle.ZOMBIE_ACID))
                     atkCd = 1.65f
                 } else {
-                    val rangedBldIdx = buildingsMutable.indexOfFirst { b ->
-                        b.hp > 0f && hypot(b.normX - z.normX, b.normY - z.normY) <= 0.11f
-                    }
+                    val rangedBldIdx = buildingsMutable.indexOfFirst { b -> b.hp > 0f && hypot(b.normX - z.normX, b.normY - z.normY) <= 0.11f }
                     if (rangedBldIdx >= 0) {
                         val b = buildingsMutable[rangedBldIdx]
                         buildingsMutable[rangedBldIdx] = b.copy(hp = b.hp - z.damage * 0.55f)
@@ -1794,9 +2005,9 @@ class AndroidGameViewModel(
                 }
             }
 
+            // Priority 4: Adjacent Off-Road Structure
             val nearBldIdx = buildingsMutable.indexOfFirst { b ->
-                b.hp > 0f && !b.blueprint.requiresRoadPlacement &&
-                    hypot(b.normX - z.normX, b.normY - z.normY) <= 0.048f
+                b.hp > 0f && !b.blueprint.requiresRoadPlacement && hypot(b.normX - z.normX, b.normY - z.normY) <= 0.046f
             }
             if (nearBldIdx >= 0) {
                 if (atkCd <= 0f) {
@@ -1812,29 +2023,26 @@ class AndroidGameViewModel(
                 return@mapNotNull z.copy(slowTimer = nextSlow, attackCooldown = atkCd)
             }
 
-            val road = sector.roads.getOrNull(z.roadIndex)
-            val wp = road?.waypoints?.getOrNull(z.waypointIndex)
-            if (wp == null) {
+            // March along real A* streetPath toward Primary HQ (0.5, 0.5)
+            val wp = z.streetPath.getOrNull(z.streetPathIndex)
+            val targetX = wp?.x ?: 0.5f
+            val targetY = wp?.y ?: 0.5f
+            val dx = targetX - z.normX
+            val dy = targetY - z.normY
+            val dist = hypot(dx, dy)
+            val step = min(dist, z.speedNormPerSec * slowFactor * dt)
+            val nx = if (dist > 0.001f) z.normX + (dx / dist) * step else targetX
+            val ny = if (dist > 0.001f) z.normY + (dy / dist) * step else targetY
+            val reached = dist <= 0.010f
+            val nextSpIdx = if (reached && wp != null) z.streetPathIndex + 1 else z.streetPathIndex
+
+            if (hypot(nx - 0.5f, ny - 0.5f) <= 0.032f) {
                 baseHp = max(0f, baseHp - z.damage)
-                newExplosions.add(VisualExplosion(nextEntityId++, 0.5f, 0.5f, 0.04f, colorArgb = 0xFFEF4444L))
+                nextShake = max(nextShake, 0.55f)
+                newExplosions.add(VisualExplosion(nextEntityId++, 0.5f, 0.5f, 0.045f, colorArgb = 0xFFEF4444L))
                 null
             } else {
-                val dx = wp.x - z.normX
-                val dy = wp.y - z.normY
-                val dist = hypot(dx, dy)
-                val step = min(dist, z.speedNormPerSec * slowFactor * dt)
-                val nx = if (dist > 0.001f) z.normX + (dx / dist) * step else wp.x
-                val ny = if (dist > 0.001f) z.normY + (dy / dist) * step else wp.y
-                val reached = dist <= 0.008f
-                val nextWpIdx = if (reached) z.waypointIndex + 1 else z.waypointIndex
-
-                if (hypot(nx - 0.5f, ny - 0.5f) <= 0.032f) {
-                    baseHp = max(0f, baseHp - z.damage)
-                    newExplosions.add(VisualExplosion(nextEntityId++, 0.5f, 0.5f, 0.04f, colorArgb = 0xFFEF4444L))
-                    null
-                } else {
-                    z.copy(normX = nx, normY = ny, waypointIndex = nextWpIdx, slowTimer = nextSlow, attackCooldown = atkCd)
-                }
+                z.copy(normX = nx, normY = ny, streetPathIndex = nextSpIdx, slowTimer = nextSlow, attackCooldown = atkCd)
             }
         }
 
@@ -1869,11 +2077,7 @@ class AndroidGameViewModel(
         val isFirstConquest = victory && sector.id !in state.wallet.conqueredCityIds
         val conquestGemsBonus = if (isFirstConquest) 100 else 0
         val totalGemsThisTick = gemsEarned + conquestGemsBonus
-        val nextConqueredSet = if (victory) {
-            state.wallet.conqueredCityIds + sector.id
-        } else {
-            state.wallet.conqueredCityIds
-        }
+        val nextConqueredSet = if (victory) state.wallet.conqueredCityIds + sector.id else state.wallet.conqueredCityIds
         val updatedWallet = if (
             totalGemsThisTick > 0 ||
             nextPhase == GameScreenPhase.GAME_OVER ||
@@ -1902,6 +2106,7 @@ class AndroidGameViewModel(
                 phase = nextPhase,
                 victoryAchieved = victory,
                 firstTimeConquestBonusAwarded = it.firstTimeConquestBonusAwarded || isFirstConquest,
+                screenShake = nextShake,
                 dayNight = nextDayNight,
                 scrap = it.scrap + scrapEarned,
                 scrapPerSec = refineryScrapRate + nodeScrapRate,
@@ -1926,6 +2131,8 @@ class AndroidGameViewModel(
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = finalNodes,
                 districts = districtsMutable,
+                mapEvents = eventsMutable,
+                floatingPopups = newPopups.takeLast(24),
                 buildings = survivingBuildings,
                 selectedBuildingId = selectedStillAlive,
                 units = survivingUnits,

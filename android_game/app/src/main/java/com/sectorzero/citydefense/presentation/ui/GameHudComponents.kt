@@ -228,6 +228,8 @@ fun BlueprintBuildCard(
     val shape = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp)
     val accent = when (blueprint) {
         DeployableBlueprint.ROAD_BARRICADE -> Color(0xFFFACC15)
+        DeployableBlueprint.ROAD_MINEFIELD -> Color(0xFFF97316)
+        DeployableBlueprint.ROAD_CHECKPOINT -> Color(0xFF38BDF8)
         DeployableBlueprint.ROTARY_TURRET -> Color(0xFF38BDF8)
         DeployableBlueprint.RAIL_SNIPER_TOWER -> Color(0xFFF59E0B)
         DeployableBlueprint.CRYO_EMP_PYLON -> Color(0xFFA855F7)
@@ -312,6 +314,7 @@ fun UnitTrainCard(
     val shape = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp)
     val accent = when (unitType) {
         TrainableUnitType.RIFLE_SOLDIER -> TacticalPalette.AccentEmerald
+        TrainableUnitType.RECON_HUMVEE -> Color(0xFF84CC16)
         TrainableUnitType.FLAME_SQUAD -> Color(0xFFF97316)
         TrainableUnitType.HEAVY_SIEGE_TANK -> TacticalPalette.AccentCyan
     }

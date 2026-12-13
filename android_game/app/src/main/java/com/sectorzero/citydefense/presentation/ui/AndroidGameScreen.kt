@@ -62,8 +62,10 @@ import com.sectorzero.citydefense.domain.model.DayNightPhase
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
 import com.sectorzero.citydefense.domain.model.DockTabCategory
 import com.sectorzero.citydefense.domain.model.GameScreenPhase
+import com.sectorzero.citydefense.domain.model.MapEventType
 import com.sectorzero.citydefense.domain.model.SquadStance
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
+import com.sectorzero.citydefense.domain.model.ZombieArchetype
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBlueprintArt
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameViewModel
@@ -135,6 +137,15 @@ private fun TacticalMinimap(
             }
             state.units.forEach { u ->
                 drawCircle(color = Color(0xFF38BDF8), radius = 2.2f, center = Offset(u.normX * mw, u.normY * mh))
+            }
+            state.mapEvents.forEach { ev ->
+                val evColor = if (ev.type == MapEventType.HELICOPTER_SUPPLY_DROP) Color(0xFFFACC15) else Color(0xFF22D3EE)
+                drawCircle(color = evColor, radius = 3.4f, center = Offset(ev.normX * mw, ev.normY * mh))
+            }
+            state.zombies.forEach { z ->
+                if (z.archetype == ZombieArchetype.SIEGE_TITAN) {
+                    drawCircle(color = Color(0xFFF97316), radius = 3.6f, center = Offset(z.normX * mw, z.normY * mh))
+                }
             }
 
             if (cityBounds != null && cityBounds.isValid) {
@@ -405,9 +416,14 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace
                             )
+                            val hasBoss = state.zombies.any { it.archetype == ZombieArchetype.SIEGE_TITAN }
                             Text(
-                                text = if (state.breathingSecondsRemaining > 0) "W${state.waveNumber} ${state.breathingSecondsRemaining}s" else "W${state.waveNumber}·${state.zombies.size}Z",
-                                color = Color.White,
+                                text = when {
+                                    state.breathingSecondsRemaining > 0 -> "W${state.waveNumber} ${state.breathingSecondsRemaining}s"
+                                    hasBoss -> "W${state.waveNumber}·BOSS!"
+                                    else -> "W${state.waveNumber}·${state.zombies.size}Z"
+                                },
+                                color = if (hasBoss) Color(0xFFF97316) else Color.White,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace
@@ -460,6 +476,13 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TacticalGameButton(
+                                label = "${state.gameSpeed}X",
+                                accentColor = if (state.gameSpeed > 1) TacticalPalette.AccentAmber else Color(0xFF94A3B8),
+                                selected = state.gameSpeed > 1,
+                                compact = true,
+                                onClick = { viewModel.toggleGameSpeed() }
+                            )
                             TacticalGameButton(
                                 label = state.mapTileStyle.shortLabel,
                                 accentColor = Color(0xFF38BDF8),
