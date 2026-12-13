@@ -604,7 +604,7 @@ class AndroidGameViewModel(
                         bonusFuel += 35
                         bonusGems += 25
                         liberatedBanner = "LIBERATED ${d.name.uppercase()}! (${d.bonusType.shortBadge})"
-                        fxList.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, 0.65f, 0xFF22C55EL))
+                        fxList.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, durationSec = 0.65f, colorArgb = 0xFF22C55EL))
                         d.copy(liberated = true, hive = d.hive.copy(hp = 0f, destroyed = true))
                     } else {
                         d.copy(hive = d.hive.copy(hp = remHp))
@@ -1235,7 +1235,7 @@ class AndroidGameViewModel(
                 nextAlert = "LIBERATED ${d.name.uppercase()}! (${d.bonusType.shortBadge})"
                 alertTimerSec = 4.0f
                 newExplosions.add(
-                    VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, 0.65f, 0xFF22C55EL)
+                    VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, durationSec = 0.65f, colorArgb = 0xFF22C55EL)
                 )
                 container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.85f)
             } else {
@@ -1338,7 +1338,7 @@ class AndroidGameViewModel(
                         if (remHp <= 0f) {
                             scrapEarned += (target.scrapReward * salvageMult).roundToInt()
                             killsThisTick++
-                            newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, 0.024f, 0.22f, 0xFFEF4444L))
+                            newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, 0.024f, durationSec = 0.22f, colorArgb = 0xFFEF4444L))
                             container.soundEngine.play(SfxCue.ZOMBIE_POP, 0.3f)
                             zombiesMutable.removeAt(targetIdx)
                         } else {
@@ -1445,7 +1445,7 @@ class AndroidGameViewModel(
                         TrainableUnitType.RIFLE_SOLDIER -> 0f
                     }
                     if (unitSplash > 0f) {
-                        newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, unitSplash, 0.28f, 0xFFF97316L))
+                        newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, unitSplash, durationSec = 0.28f, colorArgb = 0xFFF97316L))
                         container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
                         for (kIdx in zombiesMutable.indices.reversed()) {
                             val zk = zombiesMutable[kIdx]
@@ -1474,7 +1474,7 @@ class AndroidGameViewModel(
                     val hive = districtsMutable[hiveIdx].hive
                     heading = atan2(hive.normY - ny, hive.normX - nx)
                     newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, hive.normX, hive.normY, durationSec = 0.16f, style = style))
-                    newExplosions.add(VisualExplosion(nextEntityId++, hive.normX, hive.normY, 0.035f, 0.24f, 0xFFF97316L))
+                    newExplosions.add(VisualExplosion(nextEntityId++, hive.normX, hive.normY, 0.035f, durationSec = 0.24f, colorArgb = 0xFFF97316L))
                     container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
                     damageHiveAtIndex(hiveIdx, u.damage * 1.15f)
                 }
