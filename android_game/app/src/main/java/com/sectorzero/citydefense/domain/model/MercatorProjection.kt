@@ -44,16 +44,19 @@ object MercatorProjection {
         baseTileSizePx: Double
     ): CityScreenBounds {
         val (camWX, camWY) = latLngToWorldPx(camera.centerLat, camera.centerLng, camera.zoom, baseTileSizePx)
+        val (secWX, secWY) = latLngToWorldPx(sector.centerLat, sector.centerLng, camera.zoom, baseTileSizePx)
         val (tlWX, tlWY) = latLngToWorldPx(sector.topLat(), sector.leftLng(), camera.zoom, baseTileSizePx)
         val (brWX, brWY) = latLngToWorldPx(sector.bottomLat(), sector.rightLng(), camera.zoom, baseTileSizePx)
 
+        val spanW = brWX - tlWX
+        val spanH = brWY - tlWY
         val halfW = viewportWidthPx * 0.5
         val halfH = viewportHeightPx * 0.5
         return CityScreenBounds(
-            leftPx = (halfW + (tlWX - camWX)).toFloat(),
-            topPx = (halfH + (tlWY - camWY)).toFloat(),
-            rightPx = (halfW + (brWX - camWX)).toFloat(),
-            bottomPx = (halfH + (brWY - camWY)).toFloat()
+            leftPx = (halfW + (secWX - spanW * 0.5 - camWX)).toFloat(),
+            topPx = (halfH + (secWY - spanH * 0.5 - camWY)).toFloat(),
+            rightPx = (halfW + (secWX + spanW * 0.5 - camWX)).toFloat(),
+            bottomPx = (halfH + (secWY + spanH * 0.5 - camWY)).toFloat()
         )
     }
 
