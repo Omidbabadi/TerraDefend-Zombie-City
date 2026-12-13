@@ -1,13 +1,18 @@
 package com.sectorzero.citydefense.domain.model
 
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.tan
 
 enum class MapTileStyle(val shortLabel: String, val displayName: String) {
-    SATELLITE_ESRI("SAT", "Esri Satellite"),
+    SATELLITE_ESRI("SAT", "Satellite Imagery"),
+    HYBRID_GOOGLE("HYB", "Hybrid Satellite + Streets"),
     DARK_TACTICAL("DARK", "Dark Tactical Streets"),
     OSM_STREETS("OSM", "OpenStreetMap"),
     OFFLINE_GRID("GRID", "Offline Tactical Grid");
@@ -282,6 +287,48 @@ data class WorldCamera(
         fun formatDarkTacticalTileUrl(z: Int, x: Int, y: Int): String {
             val sub = arrayOf("a", "b", "c")[abs(x + y) % 3]
             return "https://$sub.basemaps.cartocdn.com/dark_all/$z/$x/$y.png"
+        }
+
+        /**
+         * Google Satellite / Hybrid tile URLs (reliable global CDN fallback).
+         */
+        fun formatGoogleTileUrl(lyrs: String, z: Int, x: Int, y: Int): String {
+            val sub = abs(x + y) % 4
+            return "https://mt$sub.google.com/vt/lyrs=$lyrs&x=$x&y=$y&z=$z"
+        }
+
+        fun formatOsmTileUrl(z: Int, x: Int, y: Int): String {
+            return "https://tile.openstreetmap.org/$z/$x/$y.png"
+        }
+
+        /**
+         * Ordered provider URL fallback chain per MapTileStyle so if one tile host is blocked
+         * or throttled on the user's network, the next host loads seamlessly.
+         */
+        fun tileUrlsForStyle(style: MapTileStyle, z: Int, x: Int, y: Int): List<String> {
+            return when (style) {
+                MapTileStyle.SATELLITE_ESRI -> listOf(
+                    formatEsriSatelliteTileUrl(z, x, y),
+                    formatGoogleTileUrl("s", z, x, y),
+                    formatOsmTileUrl(z, x, y)
+                )
+                MapTileStyle.HYBRID_GOOGLE -> listOf(
+                    formatGoogleTileUrl("y", z, x, y),
+                    formatEsriSatelliteTileUrl(z, x, y),
+                    formatOsmTileUrl(z, x, y)
+                )
+                MapTileStyle.DARK_TACTICAL -> listOf(
+                    formatDarkTacticalTileUrl(z, x, y),
+                    formatOsmTileUrl(z, x, y),
+                    formatGoogleTileUrl("m", z, x, y)
+                )
+                MapTileStyle.OSM_STREETS -> listOf(
+                    formatOsmTileUrl(z, x, y),
+                    formatDarkTacticalTileUrl(z, x, y),
+                    formatGoogleTileUrl("m", z, x, y)
+                )
+                MapTileStyle.OFFLINE_GRID -> emptyList()
+            }
         }
     }
 

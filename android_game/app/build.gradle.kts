@@ -58,8 +58,5 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // 100% Free Satellite & OpenStreetMap Engine for Android (Esri World Imagery + OSRM Roads)
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
-
     testImplementation("junit:junit:4.13.2")
 }

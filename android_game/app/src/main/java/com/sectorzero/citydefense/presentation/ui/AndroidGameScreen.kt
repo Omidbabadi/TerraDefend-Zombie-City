@@ -207,6 +207,7 @@ private fun TacticalMinimap(
 @Composable
 fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
     val state by viewModel.uiState.collectAsState()
+    val tileDiagnostics by viewModel.mapTileEngine.diagnostics.collectAsState()
     val haptics = LocalHapticFeedback.current
     var cityBounds by remember { mutableStateOf<CityScreenBounds?>(null) }
     var armoryTabIndex by remember { mutableIntStateOf(0) }
@@ -220,11 +221,12 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
 
     MaterialTheme(colorScheme = SectorZeroDarkScheme) {
         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF090D16))) {
-            // 1. Live Whole-City Map Layer (Esri Satellite / Carto Dark / OSM / Offline Grid)
+            // 1. Live Whole-City Native Compose Tile Layer (Satellite / Hybrid / Dark / OSM / Offline)
             SatelliteMapComposable(
                 sector = state.activeSector,
                 camera = state.camera,
                 mapStyle = state.mapTileStyle,
+                tileEngine = viewModel.mapTileEngine,
                 onBoundsChanged = { cityBounds = it },
                 modifier = Modifier.fillMaxSize()
             )
@@ -748,6 +750,15 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 text = "${state.activeSector?.name ?: ""} · Day ${state.dayNight.dayNumber} · ${state.liberatedDistrictCount}/${state.totalDistrictCount} Districts Liberated",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 12.sp
+                            )
+                            Text(
+                                text = if (tileDiagnostics.lastError != null) {
+                                    "Map Tiles: ${tileDiagnostics.loadedTiles} loaded · Err: ${tileDiagnostics.lastError}"
+                                } else {
+                                    "Map Tiles: ${tileDiagnostics.loadedTiles} loaded (${tileDiagnostics.activeHost.ifBlank { "ready" }})"
+                                },
+                                color = if (tileDiagnostics.lastError != null) Color(0xFFF59E0B) else Color(0xFF10B981),
+                                fontSize = 11.sp
                             )
                             Button(
                                 onClick = { viewModel.togglePause() },

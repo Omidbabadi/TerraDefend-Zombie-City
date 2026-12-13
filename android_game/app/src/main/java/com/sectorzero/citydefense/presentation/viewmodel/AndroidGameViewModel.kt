@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.sectorzero.citydefense.data.audio.SfxCue
+import com.sectorzero.citydefense.data.map.NativeMapTileEngine
 import com.sectorzero.citydefense.di.AppContainer
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
 import com.sectorzero.citydefense.domain.model.CityDistrict
@@ -122,6 +123,7 @@ class AndroidGameViewModel(
 
     private val _uiState = MutableStateFlow(AndroidGameUiState())
     val uiState: StateFlow<AndroidGameUiState> = _uiState.asStateFlow()
+    val mapTileEngine: NativeMapTileEngine get() = container.mapTileEngine
 
     private var nextEntityId = 1L
     private var waveSpawnQueue = ArrayDeque<ZombieArchetype>()
@@ -238,6 +240,7 @@ class AndroidGameViewModel(
 
     fun cycleMapTileStyle() {
         val next = _uiState.value.mapTileStyle.next()
+        container.mapTileEngine.clearFailedRetryBackoff()
         alertTimerSec = 2.2f
         _uiState.update {
             it.copy(

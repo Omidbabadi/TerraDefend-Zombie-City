@@ -68,6 +68,8 @@ class DistrictConquestAndDayNightTest {
     fun mapTileStyleCyclesAndCameraJumpsAccurately() {
         var style = MapTileStyle.SATELLITE_ESRI
         style = style.next()
+        assertEquals(MapTileStyle.HYBRID_GOOGLE, style)
+        style = style.next()
         assertEquals(MapTileStyle.DARK_TACTICAL, style)
         style = style.next()
         assertEquals(MapTileStyle.OSM_STREETS, style)

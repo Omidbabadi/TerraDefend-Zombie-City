@@ -4,6 +4,7 @@
     <!-- Network & Offline Tile Caching for Whole-City Satellite Maps & OSRM Real Roads -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Tactile Android Haptics for Base Building, Unit Orders & Explosions -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
