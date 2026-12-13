@@ -243,13 +243,23 @@ class RoadNetworkPathfinder {
             val hp: Float
         )
 
+        val cityDistrictNames = when (sectorId) {
+            "tehran_city" -> listOf("Chitgar West", "Tajrish & Vanak", "Tehranpars", "Azadi & Mehrabad", "Shahr-e-Rey", "Narmak & Resalat")
+            "new_york_city" -> listOf("Harlem & Bronx", "Midtown East", "Queens Hub", "Lower Manhattan", "Brooklyn Yard", "Jersey Docks")
+            "tokyo_city" -> listOf("Ikebukuro", "Asakusa", "Shibuya", "Shinagawa", "Odaiba Port", "Shinjuku West")
+            "london_city" -> listOf("Camden", "Hackney", "Kensington", "Westminster", "Canary Wharf", "Greenwich")
+            "istanbul_city" -> listOf("Levent", "Besiktas", "Fatih", "Bakirkoy", "Kadikoy", "Uskudar")
+            "berlin_city" -> listOf("Spandau", "Prenzlauer Berg", "Charlottenburg", "Kreuzberg", "Tempelhof", "Lichtenberg")
+            else -> listOf("Industrial Zone", "General Hospital", "Power Grid", "Fuel Refinery", "Transit Terminal", "Military Armory")
+        }
+
         val specs = listOf(
-            DistrictSpec("Industrial Zone", DistrictBonusType.SCRAP_SURGE, 0.20f, 0.22f, 1, 480f),
-            DistrictSpec("General Hospital", DistrictBonusType.FIELD_MEDIC, 0.50f, 0.14f, 1, 520f),
-            DistrictSpec("Power Grid", DistrictBonusType.POWER_SURGE, 0.82f, 0.22f, 2, 680f),
-            DistrictSpec("Fuel Refinery", DistrictBonusType.FUEL_SURGE, 0.18f, 0.78f, 2, 720f),
-            DistrictSpec("Transit Terminal", DistrictBonusType.RAPID_SUPPLY, 0.50f, 0.86f, 2, 760f),
-            DistrictSpec("Military Armory", DistrictBonusType.ARMORY_BUFF, 0.82f, 0.78f, 3, 980f)
+            DistrictSpec(cityDistrictNames[0], DistrictBonusType.SCRAP_SURGE, 0.20f, 0.22f, 1, 480f),
+            DistrictSpec(cityDistrictNames[1], DistrictBonusType.FIELD_MEDIC, 0.50f, 0.14f, 1, 520f),
+            DistrictSpec(cityDistrictNames[2], DistrictBonusType.POWER_SURGE, 0.82f, 0.22f, 2, 680f),
+            DistrictSpec(cityDistrictNames[3], DistrictBonusType.FUEL_SURGE, 0.18f, 0.78f, 2, 720f),
+            DistrictSpec(cityDistrictNames[4], DistrictBonusType.RAPID_SUPPLY, 0.50f, 0.86f, 2, 760f),
+            DistrictSpec(cityDistrictNames[5], DistrictBonusType.ARMORY_BUFF, 0.82f, 0.78f, 3, 980f)
         )
 
         return specs.mapIndexed { idx, spec ->

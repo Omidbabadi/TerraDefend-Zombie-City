@@ -172,7 +172,7 @@ data class CitySector(
     val city: String,
     val centerLat: Double,
     val centerLng: Double,
-    val zoom: Double = 16.0,
+    val zoom: Double = 13.4,
     val halfSpanLat: Double = DEFAULT_HALF_SPAN_LAT,
     val cachedTimestampMs: Long? = null,
     val tilePackageSizeKb: Int = 6420,
@@ -182,7 +182,8 @@ data class CitySector(
     val districts: List<CityDistrict> = emptyList()
 ) {
     companion object {
-        const val DEFAULT_HALF_SPAN_LAT = 0.0065
+        // Whole metropolitan city scale (~18.2 km x 18.2 km per city)
+        const val DEFAULT_HALF_SPAN_LAT = 0.082
     }
 
     /** True 1:1 ground-meter square longitude span at this sector's latitude */
@@ -260,11 +261,12 @@ data class CityScreenBounds(
 data class WorldCamera(
     val centerLat: Double,
     val centerLng: Double,
-    val zoom: Double = 16.0
+    val zoom: Double = 13.4
 ) {
     companion object {
-        const val MIN_ZOOM = 13.5
-        const val MAX_ZOOM = 18.2
+        // Zoom 10.6 shows the entire metropolitan city; 17.8 zooms down to street junctions
+        const val MIN_ZOOM = 10.6
+        const val MAX_ZOOM = 17.8
 
         fun forSector(sector: CitySector): WorldCamera {
             return WorldCamera(

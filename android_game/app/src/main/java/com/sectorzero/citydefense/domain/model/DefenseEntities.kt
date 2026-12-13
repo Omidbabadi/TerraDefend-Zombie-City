@@ -9,7 +9,16 @@ enum class GameScreenPhase {
 
 enum class AndroidTouchActionMode {
     BUILD_OR_INSPECT,
-    MOVE_ARMY_ON_ROADS
+    MOVE_ARMY_ON_ROADS,
+    BOX_SELECT_UNITS
+}
+
+enum class UnitOrderType(val shortLabel: String) {
+    MOVE("MOVE"),
+    ATTACK_MOVE("A-MV"),
+    PATROL("PTRL"),
+    HOLD("HOLD"),
+    FOCUS_TARGET("ATK")
 }
 
 enum class SquadStance(val shortLabel: String) {
@@ -30,21 +39,24 @@ enum class TrainableUnitType(
     val costFuel: Int,
     val supplyCost: Int,
     val requiredBuilding: DeployableBlueprint,
-    val requiresTechLab: Boolean = false
+    val requiresTechLab: Boolean = false,
+    val visionRadiusNorm: Float = 0.085f
 ) {
     RIFLE_SOLDIER(
         displayName = "Rifle Squad",
         costScrap = 75,
         costFuel = 0,
         supplyCost = 1,
-        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS
+        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
+        visionRadiusNorm = 0.088f
     ),
     RECON_HUMVEE(
         displayName = "Recon Humvee",
         costScrap = 80,
         costFuel = 12,
         supplyCost = 1,
-        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS
+        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
+        visionRadiusNorm = 0.140f
     ),
     FLAME_SQUAD(
         displayName = "Pyro Squad",
@@ -52,14 +64,16 @@ enum class TrainableUnitType(
         costFuel = 18,
         supplyCost = 2,
         requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
-        requiresTechLab = true
+        requiresTechLab = true,
+        visionRadiusNorm = 0.085f
     ),
     HEAVY_SIEGE_TANK(
         displayName = "Siege Tank",
         costScrap = 145,
         costFuel = 35,
         supplyCost = 3,
-        requiredBuilding = DeployableBlueprint.VEHICLE_FACTORY
+        requiredBuilding = DeployableBlueprint.VEHICLE_FACTORY,
+        visionRadiusNorm = 0.102f
     )
 }
 
@@ -360,6 +374,16 @@ data class DefenseBuilding(
             blueprint.powerDelta
         }
     }
+
+    fun visionRadiusNorm(): Float = when (blueprint) {
+        DeployableBlueprint.TECH_LAB -> 0.185f // Long-range tactical radar
+        DeployableBlueprint.FORWARD_HQ_BASE -> 0.125f
+        DeployableBlueprint.HEAVY_FORTRESS,
+        DeployableBlueprint.RAIL_SNIPER_TOWER,
+        DeployableBlueprint.MORTAR_BATTERY -> 0.090f
+        DeployableBlueprint.ROAD_MINEFIELD -> 0.045f
+        else -> 0.072f
+    }
 }
 
 data class MilitaryUnit(
@@ -381,7 +405,14 @@ data class MilitaryUnit(
     val speedNormPerSec: Float,
     val cooldown: Float = 0f,
     val headingRad: Float = 0f,
-    val kills: Int = 0
+    val kills: Int = 0,
+    val controlGroup: Int = 0, // 0 = unassigned, 1..3 = persistent RTS control group G1..G3
+    val orderType: UnitOrderType = UnitOrderType.ATTACK_MOVE,
+    val patrolOriginX: Float? = null,
+    val patrolOriginY: Float? = null,
+    val patrolHeadingToTarget: Boolean = true,
+    val focusHiveId: String? = null,
+    val focusZombieId: Long? = null
 ) {
     val veteranRank: Int
         get() = when {

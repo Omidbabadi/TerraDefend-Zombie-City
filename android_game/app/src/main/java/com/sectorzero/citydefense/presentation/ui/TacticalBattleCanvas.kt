@@ -1,8 +1,10 @@
 package com.sectorzero.citydefense.presentation.ui
 
+import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
@@ -15,21 +17,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
 import com.sectorzero.citydefense.domain.model.CityScreenBounds
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
+import com.sectorzero.citydefense.domain.model.GameScreenPhase
 import com.sectorzero.citydefense.domain.model.MapTileStyle
 import com.sectorzero.citydefense.domain.model.ProjectileStyle
+import com.sectorzero.citydefense.domain.model.UnitOrderType
+import com.sectorzero.citydefense.domain.usecase.FogOfWarEngine
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBuildingEntity
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawMapEvent
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawMilitaryUnit
@@ -42,7 +52,27 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
+
+fun buildFogOverlayBitmap(fogGrid: ByteArray): ImageBitmap {
+    val size = FogOfWarEngine.GRID_SIZE
+    val pixels = IntArray(FogOfWarEngine.CELL_COUNT)
+    val hasValid = fogGrid.size == FogOfWarEngine.CELL_COUNT
+    for (i in 0 until FogOfWarEngine.CELL_COUNT) {
+        val state = if (hasValid) fogGrid[i] else FogOfWarEngine.VISIBLE
+        pixels[i] = when (state) {
+            FogOfWarEngine.UNEXPLORED -> 0xEA040812.toInt() // Deep dark tactical shroud
+            FogOfWarEngine.EXPLORED -> 0x6E040812.toInt()   // Dimmed explored intel memory
+            else -> 0x00000000                               // Crystal clear live vision
+        }
+    }
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    bmp.setPixels(pixels, 0, size, 0, 0, size, size)
+    return bmp.asImageBitmap()
+}
 
 /**
  * Hardware-accelerated Jetpack Compose Tactical Battlefield Canvas locked 1:1 to CityScreenBounds.
@@ -54,11 +84,15 @@ fun TacticalBattleCanvas(
     cityBounds: CityScreenBounds?,
     onSingleTap: (normX: Float, normY: Float, worldWidthPx: Float, worldHeightPx: Float) -> Unit,
     onLongPressMoveUnits: (normX: Float, normY: Float) -> Unit,
+    onBoxSelectUnits: (minX: Float, minY: Float, maxX: Float, maxY: Float) -> Unit,
     onPanCamera: (dxPx: Float, dyPx: Float, bounds: CityScreenBounds) -> Unit,
     onZoomCamera: (zoomFactor: Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var boxDragStart by remember { mutableStateOf<Offset?>(null) }
+    var boxDragEnd by remember { mutableStateOf<Offset?>(null) }
+    val fogBitmap = remember(state.fogRevision) { buildFogOverlayBitmap(state.fogGrid) }
     val resolvedBounds = remember(cityBounds, canvasSize) {
         if (cityBounds != null && cityBounds.isValid) {
             cityBounds
@@ -73,8 +107,10 @@ fun TacticalBattleCanvas(
     val latestBounds by rememberUpdatedState(resolvedBounds)
     val latestOnTap by rememberUpdatedState(onSingleTap)
     val latestOnLongPress by rememberUpdatedState(onLongPressMoveUnits)
+    val latestOnBoxSelect by rememberUpdatedState(onBoxSelectUnits)
     val latestOnPan by rememberUpdatedState(onPanCamera)
     val latestOnZoom by rememberUpdatedState(onZoomCamera)
+    val isBoxMode = state.touchActionMode == AndroidTouchActionMode.BOX_SELECT_UNITS
     val startNano = remember { System.nanoTime() }
     val popupPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -87,34 +123,65 @@ fun TacticalBattleCanvas(
     Canvas(
         modifier = modifier
             .onSizeChanged { canvasSize = it }
-            .pointerInput(state.activeSector?.id) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val b = latestBounds
-                    if (abs(zoom - 1f) > 0.002f) {
-                        latestOnZoom(zoom)
-                    }
-                    if (pan != Offset.Zero) {
-                        latestOnPan(pan.x, pan.y, b)
+            .pointerInput(state.activeSector?.id, isBoxMode) {
+                if (isBoxMode) {
+                    detectDragGestures(
+                        onDragStart = { start ->
+                            boxDragStart = start
+                            boxDragEnd = start
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            boxDragEnd = change.position
+                        },
+                        onDragEnd = {
+                            val s = boxDragStart
+                            val e = boxDragEnd
+                            val b = latestBounds
+                            if (s != null && e != null && b.isValid) {
+                                val (wx1, wy1) = b.screenToWorld(s.x, s.y)
+                                val (wx2, wy2) = b.screenToWorld(e.x, e.y)
+                                latestOnBoxSelect(min(wx1, wx2), min(wy1, wy2), max(wx1, wx2), max(wy1, wy2))
+                            }
+                            boxDragStart = null
+                            boxDragEnd = null
+                        },
+                        onDragCancel = {
+                            boxDragStart = null
+                            boxDragEnd = null
+                        }
+                    )
+                } else {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val b = latestBounds
+                        if (abs(zoom - 1f) > 0.002f) {
+                            latestOnZoom(zoom)
+                        }
+                        if (pan != Offset.Zero) {
+                            latestOnPan(pan.x, pan.y, b)
+                        }
                     }
                 }
             }
-            .pointerInput(state.activeSector?.id) {
-                detectTapGestures(
-                    onTap = { pos ->
-                        val b = latestBounds
-                        if (b.isValid) {
-                            val (nx, ny) = b.screenToWorld(pos.x, pos.y)
-                            latestOnTap(nx, ny, b.widthPx, b.heightPx)
+            .pointerInput(state.activeSector?.id, isBoxMode) {
+                if (!isBoxMode) {
+                    detectTapGestures(
+                        onTap = { pos ->
+                            val b = latestBounds
+                            if (b.isValid) {
+                                val (nx, ny) = b.screenToWorld(pos.x, pos.y)
+                                latestOnTap(nx, ny, b.widthPx, b.heightPx)
+                            }
+                        },
+                        onLongPress = { pos ->
+                            val b = latestBounds
+                            if (b.isValid) {
+                                val (nx, ny) = b.screenToWorld(pos.x, pos.y)
+                                latestOnLongPress(nx, ny)
+                            }
                         }
-                    },
-                    onLongPress = { pos ->
-                        val b = latestBounds
-                        if (b.isValid) {
-                            val (nx, ny) = b.screenToWorld(pos.x, pos.y)
-                            latestOnLongPress(nx, ny)
-                        }
-                    }
-                )
+                    )
+                }
             }
     ) {
         val w = size.width
@@ -129,7 +196,9 @@ fun TacticalBattleCanvas(
         }
         val bw = bounds.widthPx
         val bh = bounds.heightPx
-        val scaleRef = ((bw + bh) * 0.5f / 820f).coerceIn(0.68f, 2.25f)
+        val camZoom = (state.camera?.zoom ?: 13.4).toFloat()
+        val scaleRef = (0.72f + (camZoom - 11.0f) * 0.14f).coerceIn(0.68f, 1.80f)
+        val fogEnabled = state.phase != GameScreenPhase.TITLE
 
         val shakeMag = state.screenShake.coerceIn(0f, 1f) * 9f * scaleRef
         val shakeX = if (shakeMag > 0.2f) sin(animTimeSec * 58f) * shakeMag else 0f
@@ -205,25 +274,25 @@ fun TacticalBattleCanvas(
             }
         }
 
-        // 2.2. Pulsing Organic Zombie Hives
+        // 2.2. Pulsing Organic Zombie Hives (only revealed once explored in Fog of War!)
         state.districts.forEach { d ->
-            if (!d.liberated && !d.hive.destroyed) {
+            if (!d.liberated && !d.hive.destroyed &&
+                (!fogEnabled || FogOfWarEngine.isExplored(state.fogGrid, d.hive.normX, d.hive.normY))
+            ) {
                 val (hx, hy) = bounds.worldToScreen(d.hive.normX, d.hive.normY)
                 drawZombieHive(hive = d.hive, hx = hx, hy = hy, scale = scaleRef, animTimeSec = animTimeSec)
             }
         }
 
-        // 2.5. Illustrated Map Resource Nodes
+        // 2.5. Illustrated Map Resource Nodes (revealed once explored in Fog of War!)
         state.resourceNodes.forEach { node ->
-            val (nx, ny) = bounds.worldToScreen(node.normX, node.normY)
-            drawResourceNode(node = node, nx = nx, ny = ny, scale = scaleRef, animTimeSec = animTimeSec)
+            if (!fogEnabled || node.captured || FogOfWarEngine.isExplored(state.fogGrid, node.normX, node.normY)) {
+                val (nx, ny) = bounds.worldToScreen(node.normX, node.normY)
+                drawResourceNode(node = node, nx = nx, ny = ny, scale = scaleRef, animTimeSec = animTimeSec)
+            }
         }
 
-        // 2.6. Dynamic Map Events (Helicopter Supply Drops & Survivor SOS Rescues)
-        state.mapEvents.forEach { ev ->
-            val (ex, ey) = bounds.worldToScreen(ev.normX, ev.normY)
-            drawMapEvent(event = ev, ex = ex, ey = ey, scale = scaleRef, animTimeSec = animTimeSec)
-        }
+        // 2.6. (Map events rendered above Fog layer in section 6.2)
 
         // Rally Point Tactical Crosshair
         if (state.units.isNotEmpty()) {
@@ -279,10 +348,46 @@ fun TacticalBattleCanvas(
             )
         }
 
-        // 5. Friendly Military Squads & Siege Tanks (with active road route path)
+        // 5. Animated Zombies (visible ONLY inside active Fog of War vision!)
+        state.zombies.forEach { z ->
+            if (!fogEnabled || FogOfWarEngine.isVisible(state.fogGrid, z.normX, z.normY)) {
+                val (zx, zy) = bounds.worldToScreen(z.normX, z.normY)
+                val wp = z.streetPath.getOrNull(z.streetPathIndex)
+                    ?: state.activeSector?.roads?.getOrNull(z.roadIndex)?.waypoints?.getOrNull(z.waypointIndex)
+                val targetX = wp?.x ?: 0.5f
+                val targetY = wp?.y ?: 0.5f
+                val facing = atan2(targetY - z.normY, targetX - z.normX)
+                drawZombieEntity(
+                    z = z,
+                    zx = zx,
+                    zy = zy,
+                    facingRad = facing,
+                    scale = scaleRef,
+                    animTimeSec = animTimeSec
+                )
+            }
+        }
+
+        // 5.5. Smooth Bilinear 3-State Fog of War Shroud across the Whole City
+        if (fogEnabled) {
+            drawImage(
+                image = fogBitmap,
+                dstOffset = IntOffset(bounds.leftPx.roundToInt(), bounds.topPx.roundToInt()),
+                dstSize = IntSize(bw.roundToInt().coerceAtLeast(1), bh.roundToInt().coerceAtLeast(1)),
+                filterQuality = FilterQuality.Medium
+            )
+        }
+
+        // 6. Friendly Military Squads, Recon Humvees & Siege Tanks (drawn crisp above fog edge + order lines!)
         state.units.forEach { u ->
             val (ux, uy) = bounds.worldToScreen(u.normX, u.normY)
             if (u.selected && u.roadPath.isNotEmpty()) {
+                val routeColor = when (u.orderType) {
+                    UnitOrderType.PATROL -> Color(0xAA22D3EE)
+                    UnitOrderType.FOCUS_TARGET -> Color(0xBBF97316)
+                    UnitOrderType.HOLD -> Color(0xAAF59E0B)
+                    else -> Color(0x9934D399)
+                }
                 val p = Path().apply {
                     moveTo(ux, uy)
                     for (idx in u.roadPathIndex until u.roadPath.size) {
@@ -290,27 +395,21 @@ fun TacticalBattleCanvas(
                         lineTo(px, py)
                     }
                 }
-                drawPath(p, color = Color(0x8834D399), style = Stroke(width = 2.2f, pathEffect = dashEffect))
+                drawPath(p, color = routeColor, style = Stroke(width = 2.4f, pathEffect = dashEffect))
+            }
+            if (u.selected && u.orderType == UnitOrderType.PATROL && u.patrolOriginX != null && u.patrolOriginY != null) {
+                val (ox, oy) = bounds.worldToScreen(u.patrolOriginX, u.patrolOriginY)
+                val (tx, ty) = bounds.worldToScreen(u.rallyX, u.rallyY)
+                drawCircle(color = Color(0xCC22D3EE), radius = 5.5f * scaleRef, center = Offset(ox, oy), style = Stroke(width = 1.6f))
+                drawCircle(color = Color(0xCC22D3EE), radius = 5.5f * scaleRef, center = Offset(tx, ty), style = Stroke(width = 1.6f))
             }
             drawMilitaryUnit(u = u, ux = ux, uy = uy, scale = scaleRef, animTimeSec = animTimeSec)
         }
 
-        // 6. Animated Zombies marching down real interconnected city streets
-        state.zombies.forEach { z ->
-            val (zx, zy) = bounds.worldToScreen(z.normX, z.normY)
-            val wp = z.streetPath.getOrNull(z.streetPathIndex)
-                ?: state.activeSector?.roads?.getOrNull(z.roadIndex)?.waypoints?.getOrNull(z.waypointIndex)
-            val targetX = wp?.x ?: 0.5f
-            val targetY = wp?.y ?: 0.5f
-            val facing = atan2(targetY - z.normY, targetX - z.normX)
-            drawZombieEntity(
-                z = z,
-                zx = zx,
-                zy = zy,
-                facingRad = facing,
-                scale = scaleRef,
-                animTimeSec = animTimeSec
-            )
+        // 6.2. Dynamic Map Events (Radio Beacons pulse clearly even through fog!)
+        state.mapEvents.forEach { ev ->
+            val (ex, ey) = bounds.worldToScreen(ev.normX, ev.normY)
+            drawMapEvent(event = ev, ex = ex, ey = ey, scale = scaleRef, animTimeSec = animTimeSec)
         }
 
         // 6.5. Blood Moon Night Atmospheric Lighting
@@ -390,6 +489,18 @@ fun TacticalBattleCanvas(
                 nativeCanvas.drawText(pop.text, px, py - 14f * scaleRef - 24f * scaleRef * t, popupPaint)
             }
         }
+        }
+
+        // 10. Active RTS Box-Select Drag Rectangle (screen space)
+        val bStart = boxDragStart
+        val bEnd = boxDragEnd
+        if (bStart != null && bEnd != null) {
+            val left = min(bStart.x, bEnd.x)
+            val top = min(bStart.y, bEnd.y)
+            val rectW = abs(bEnd.x - bStart.x)
+            val rectH = abs(bEnd.y - bStart.y)
+            drawRect(color = Color(0x2E34D399), topLeft = Offset(left, top), size = Size(rectW, rectH))
+            drawRect(color = Color(0xFF34D399), topLeft = Offset(left, top), size = Size(rectW, rectH), style = Stroke(width = 2.2f))
         }
     }
 }

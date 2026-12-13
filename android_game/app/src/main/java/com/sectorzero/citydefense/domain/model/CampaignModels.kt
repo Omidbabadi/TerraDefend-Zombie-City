@@ -19,7 +19,9 @@ data class SavedUnitState(
     val rallyX: Float,
     val rallyY: Float,
     val hp: Float,
-    val maxHp: Float
+    val maxHp: Float,
+    val controlGroup: Int = 0,
+    val kills: Int = 0
 )
 
 data class SavedDistrictState(
@@ -48,7 +50,8 @@ data class ActiveCampaignSnapshot(
     val squadStanceName: String,
     val buildings: List<SavedBuildingState>,
     val units: List<SavedUnitState>,
-    val districts: List<SavedDistrictState>
+    val districts: List<SavedDistrictState>,
+    val fogExploredMask: String = ""
 ) {
     val liberatedCount: Int get() = districts.count { it.liberated }
     val totalDistricts: Int get() = districts.size

@@ -40,7 +40,7 @@ class OfflineSectorDataSource(private val context: Context) {
     private val nodeGenerator = RoadNetworkPathfinder()
     private val presetSectors: List<CitySector> = loadPresetSatelliteCities().map { s ->
         s.copy(
-            zoom = 16.0,
+            zoom = 13.4,
             resourceNodes = nodeGenerator.generateResourceNodesForSector(s.id, s.roads),
             districts = nodeGenerator.generateDistrictsForSector(s.id, s.roads)
         )
@@ -294,15 +294,15 @@ class OfflineSectorDataSource(private val context: Context) {
         val sectorId = "city_${cityName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}_${(centerLat * 100).toInt()}"
         CitySector(
             id = sectorId,
-            name = "$cityName (Satellite Grid)",
+            name = "$cityName (Whole City)",
             city = countryOrRegion,
             centerLat = centerLat,
             centerLng = centerLng,
-            zoom = 16.0,
+            zoom = 13.4,
             halfSpanLat = halfSpanLat,
             cachedTimestampMs = System.currentTimeMillis(),
             tilePackageSizeKb = 5240,
-            threatRating = "REAL OSM STREETS · ${tracedRoads.size} CORRIDORS",
+            threatRating = "WHOLE CITY · ${tracedRoads.size} ARTERIAL HIGHWAYS",
             roads = tracedRoads,
             resourceNodes = nodeGenerator.generateResourceNodesForSector(sectorId, tracedRoads),
             districts = nodeGenerator.generateDistrictsForSector(sectorId, tracedRoads)
@@ -320,7 +320,7 @@ class OfflineSectorDataSource(private val context: Context) {
         val north = centerLat + halfSpanLat
         val east = centerLng + halfSpanLng
         val query =
-            """[out:json][timeout:6];way["highway"~"^(motorway|trunk|primary|secondary|tertiary)$"]($south,$west,$north,$east);out geom;"""
+            """[out:json][timeout:8];way["highway"~"^(motorway|trunk|primary)$"]($south,$west,$north,$east);out geom qt 180;"""
         val encoded = URLEncoder.encode(query, "UTF-8")
         val mirrors = listOf(
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter?data=$encoded",
@@ -510,372 +510,278 @@ class OfflineSectorDataSource(private val context: Context) {
     private fun buildPresetSatelliteCities(): List<CitySector> {
         return listOf(
             CitySector(
-                id = "tehran_azadi",
-                name = "Tehran Central (Azadi & Valiasr)",
+                id = "tehran_city",
+                name = "Tehran (Whole City)",
                 city = "Tehran, Iran",
-                centerLat = 35.6997,
-                centerLng = 51.3380,
-                zoom = 15.2,
+                centerLat = 35.7000,
+                centerLng = 51.3900,
+                zoom = 13.4,
+                halfSpanLat = 0.082,
                 cachedTimestampMs = 1730980000000L,
-                tilePackageSizeKb = 4680,
-                threatRating = "STARTER CAMPAIGN · 4 ARTERIAL CORRIDORS",
+                tilePackageSizeKb = 6840,
+                threatRating = "WHOLE CITY · REAL TEHRAN HIGHWAYS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
                         "tehran_nw",
-                        "Jinnah Expy North",
-                        listOf(
-                            35.7052 to 51.3315,
-                            35.7034 to 51.3342,
-                            35.7016 to 51.3364,
-                            35.6997 to 51.3380
-                        ),
-                        35.6997,
-                        51.3380
+                        "Chamran & Hemmat NW",
+                        listOf(35.7680 to 51.3100, 35.7350 to 51.3500, 35.7000 to 51.3900),
+                        35.7000,
+                        51.3900,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
                         "tehran_ne",
-                        "Azadi St East",
-                        listOf(
-                            35.7024 to 51.3452,
-                            35.7013 to 51.3426,
-                            35.7004 to 51.3401,
-                            35.6997 to 51.3380
-                        ),
-                        35.6997,
-                        51.3380
+                        "Resalat & Tehranpars East",
+                        listOf(35.7520 to 51.4820, 35.7260 to 51.4360, 35.7000 to 51.3900),
+                        35.7000,
+                        51.3900,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
                         "tehran_se",
-                        "Saeedi Expy South",
-                        listOf(
-                            35.6942 to 51.3428,
-                            35.6962 to 51.3408,
-                            35.6980 to 51.3392,
-                            35.6997 to 51.3380
-                        ),
-                        35.6997,
-                        51.3380
+                        "Basij & Shahr-e-Rey South",
+                        listOf(35.6280 to 51.4650, 35.6640 to 51.4280, 35.7000 to 51.3900),
+                        35.7000,
+                        51.3900,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
                         "tehran_sw",
-                        "Makhsous Karaj Hwy",
-                        listOf(
-                            35.6966 to 51.3304,
-                            35.6978 to 51.3332,
-                            35.6989 to 51.3358,
-                            35.6997 to 51.3380
-                        ),
-                        35.6997,
-                        51.3380
+                        "Azadi & Karaj Expy West",
+                        listOf(35.6650 to 51.2980, 35.6880 to 51.3420, 35.7000 to 51.3900),
+                        35.7000,
+                        51.3900,
+                        0.082
                     )
                 )
             ),
             CitySector(
-                id = "manhattan_midtown",
-                name = "New York City (Midtown Grid)",
+                id = "new_york_city",
+                name = "New York (Whole City)",
                 city = "New York, USA",
-                centerLat = 40.7580,
-                centerLng = -73.9855,
-                zoom = 15.2,
+                centerLat = 40.7350,
+                centerLng = -73.9650,
+                zoom = 13.4,
+                halfSpanLat = 0.082,
                 cachedTimestampMs = 1730980000000L,
-                tilePackageSizeKb = 4280,
-                threatRating = "STARTER CAMPAIGN · REAL NYC ARTERIALS",
+                tilePackageSizeKb = 6520,
+                threatRating = "WHOLE CITY · NYC METRO HIGHWAYS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
-                        "broadway_nw",
-                        "Broadway & West Side Hwy",
-                        listOf(
-                            40.7634 to -73.9928,
-                            40.7614 to -73.9898,
-                            40.7598 to -73.9875,
-                            40.7589 to -73.9855,
-                            40.7580 to -73.9855
-                        ),
-                        40.7580,
-                        -73.9855
+                        "nyc_nw",
+                        "West Side Hwy & I-95",
+                        listOf(40.8050 to -74.0350, 40.7700 to -74.0000, 40.7350 to -73.9650),
+                        40.7350,
+                        -73.9650,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
-                        "fdr_ne",
-                        "FDR Drive & Lexington Ave",
-                        listOf(
-                            40.7632 to -73.9780,
-                            40.7610 to -73.9806,
-                            40.7592 to -73.9828,
-                            40.7584 to -73.9842,
-                            40.7580 to -73.9855
-                        ),
-                        40.7580,
-                        -73.9855
+                        "nyc_ne",
+                        "Queensboro & Grand Central",
+                        listOf(40.7980 to -73.8800, 40.7660 to -73.9220, 40.7350 to -73.9650),
+                        40.7350,
+                        -73.9650,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
-                        "queens_se",
-                        "3rd Ave & E 34th St",
-                        listOf(
-                            40.7528 to -73.9782,
-                            40.7550 to -73.9806,
-                            40.7570 to -73.9822,
-                            40.7578 to -73.9838,
-                            40.7580 to -73.9855
-                        ),
-                        40.7580,
-                        -73.9855
+                        "nyc_se",
+                        "Brooklyn-Queens Expy",
+                        listOf(40.6650 to -73.8880, 40.7000 to -73.9260, 40.7350 to -73.9650),
+                        40.7350,
+                        -73.9650,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
-                        "lincoln_sw",
-                        "9th Ave & W 34th St",
-                        listOf(
-                            40.7528 to -73.9928,
-                            40.7548 to -73.9900,
-                            40.7566 to -73.9882,
-                            40.7574 to -73.9866,
-                            40.7580 to -73.9855
-                        ),
-                        40.7580,
-                        -73.9855
+                        "nyc_sw",
+                        "Holland Tunnel & FDR",
+                        listOf(40.6750 to -74.0450, 40.7050 to -74.0050, 40.7350 to -73.9650),
+                        40.7350,
+                        -73.9650,
+                        0.082
                     )
                 )
             ),
             CitySector(
-                id = "shibuya_crossing",
-                name = "Tokyo Metropolis (Shibuya)",
+                id = "tokyo_city",
+                name = "Tokyo (Whole City)",
                 city = "Tokyo, Japan",
-                centerLat = 35.6595,
-                centerLng = 139.7004,
-                zoom = 15.2,
+                centerLat = 35.6812,
+                centerLng = 139.7400,
+                zoom = 13.4,
+                halfSpanLat = 0.082,
                 cachedTimestampMs = 1730980000000L,
-                tilePackageSizeKb = 5120,
-                threatRating = "STARTER CAMPAIGN · REAL TOKYO ROADS",
+                tilePackageSizeKb = 6910,
+                threatRating = "WHOLE CITY · TOKYO EXPRESSWAYS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
-                        "dogenzaka",
-                        "Dogenzaka Real Corridor",
-                        listOf(
-                            35.6578 to 139.6938,
-                            35.6585 to 139.6966,
-                            35.6591 to 139.6989,
-                            35.6595 to 139.7004
-                        ),
-                        35.6595,
-                        139.7004
+                        "tokyo_nw",
+                        "Shuto Expy Ikebukuro",
+                        listOf(35.7480 to 139.6650, 35.7140 to 139.7020, 35.6812 to 139.7400),
+                        35.6812,
+                        139.7400,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
-                        "koen_dori",
-                        "Koen-Dori & Jinnan Street",
-                        listOf(
-                            35.6650 to 139.6988,
-                            35.6626 to 139.6996,
-                            35.6608 to 139.7001,
-                            35.6595 to 139.7004
-                        ),
-                        35.6595,
-                        139.7004
+                        "tokyo_ne",
+                        "Asakusa & Sumida Artery",
+                        listOf(35.7440 to 139.8200, 35.7120 to 139.7800, 35.6812 to 139.7400),
+                        35.6812,
+                        139.7400,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
-                        "meiji_dori",
-                        "Meiji-Dori & Miyamasuzaka",
-                        listOf(
-                            35.6618 to 139.7072,
-                            35.6606 to 139.7042,
-                            35.6599 to 139.7019,
-                            35.6595 to 139.7004
-                        ),
-                        35.6595,
-                        139.7004
+                        "tokyo_se",
+                        "Bayshore & Odaiba Corridor",
+                        listOf(35.6180 to 139.8150, 35.6500 to 139.7780, 35.6812 to 139.7400),
+                        35.6812,
+                        139.7400,
+                        0.082
                     ),
                     projectGpsPolylineToCorridor(
-                        "route_246",
-                        "Route 246 Aoyama-Dori",
-                        listOf(
-                            35.6540 to 139.7032,
-                            35.6562 to 139.7019,
-                            35.6582 to 139.7009,
-                            35.6595 to 139.7004
-                        ),
-                        35.6595,
-                        139.7004
+                        "tokyo_sw",
+                        "Shibuya Route 246",
+                        listOf(35.6220 to 139.6620, 35.6520 to 139.7010, 35.6812 to 139.7400),
+                        35.6812,
+                        139.7400,
+                        0.082
                     )
                 )
             ),
             CitySector(
-                id = "london_soho",
-                name = "London City (West End)",
+                id = "london_city",
+                name = "London (Whole City)",
                 city = "London, UK",
-                centerLat = 51.5101,
-                centerLng = -0.1340,
-                zoom = 15.2,
-                cachedTimestampMs = null,
-                tilePackageSizeKb = 3890,
-                threatRating = "STARTER CAMPAIGN · REAL LONDON ROADS",
+                centerLat = 51.5074,
+                centerLng = -0.1278,
+                zoom = 13.4,
+                halfSpanLat = 0.078,
+                cachedTimestampMs = 1730980000000L,
+                tilePackageSizeKb = 6120,
+                threatRating = "WHOLE CITY · GREATER LONDON ROADS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
-                        "regent_st",
-                        "Regent Street Quadrant",
-                        listOf(
-                            51.5152 to -0.1412,
-                            51.5130 to -0.1380,
-                            51.5112 to -0.1355,
-                            51.5101 to -0.1340
-                        ),
-                        51.5101,
-                        -0.1340
+                        "lon_nw",
+                        "A40 Westway & Camden",
+                        listOf(51.5720 to -0.2280, 51.5400 to -0.1780, 51.5074 to -0.1278),
+                        51.5074,
+                        -0.1278,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
-                        "shaftesbury",
-                        "Shaftesbury Ave",
-                        listOf(
-                            51.5132 to -0.1258,
-                            51.5118 to -0.1296,
-                            51.5108 to -0.1322,
-                            51.5101 to -0.1340
-                        ),
-                        51.5101,
-                        -0.1340
+                        "lon_ne",
+                        "A12 Hackney & Stratford",
+                        listOf(51.5680 to -0.0250, 51.5380 to -0.0760, 51.5074 to -0.1278),
+                        51.5074,
+                        -0.1278,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
-                        "piccadilly",
-                        "Piccadilly Thoroughfare",
-                        listOf(
-                            51.5064 to -0.1426,
-                            51.5080 to -0.1390,
-                            51.5093 to -0.1360,
-                            51.5101 to -0.1340
-                        ),
-                        51.5101,
-                        -0.1340
+                        "lon_se",
+                        "A2 Greenwich & Canary Wharf",
+                        listOf(51.4450 to -0.0220, 51.4760 to -0.0750, 51.5074 to -0.1278),
+                        51.5074,
+                        -0.1278,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
-                        "haymarket",
-                        "Haymarket & Coventry St",
-                        listOf(
-                            51.5048 to -0.1306,
-                            51.5072 to -0.1318,
-                            51.5094 to -0.1327,
-                            51.5101 to -0.1340
-                        ),
-                        51.5101,
-                        -0.1340
+                        "lon_sw",
+                        "A3 Kensington & Brixton",
+                        listOf(51.4480 to -0.2250, 51.4780 to -0.1760, 51.5074 to -0.1278),
+                        51.5074,
+                        -0.1278,
+                        0.078
                     )
                 )
             ),
             CitySector(
-                id = "istanbul_taksim",
-                name = "Istanbul Citadel (Taksim & Istiklal)",
+                id = "istanbul_city",
+                name = "Istanbul (Whole City)",
                 city = "Istanbul, Turkey",
-                centerLat = 41.0370,
+                centerLat = 41.0250,
                 centerLng = 28.9850,
-                zoom = 16.0,
+                zoom = 13.4,
+                halfSpanLat = 0.078,
                 cachedTimestampMs = 1730980000000L,
-                tilePackageSizeKb = 4420,
-                threatRating = "CAMPAIGN · BOSPHORUS CHOKEPOINTS",
+                tilePackageSizeKb = 6280,
+                threatRating = "WHOLE CITY · BOSPHORUS METROPOLIS",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
                         "ist_nw",
-                        "Cumhuriyet Cd North",
-                        listOf(
-                            41.0425 to 28.9790,
-                            41.0402 to 28.9818,
-                            41.0384 to 28.9836,
-                            41.0370 to 28.9850
-                        ),
-                        41.0370,
-                        28.9850
+                        "TEM & Levent Corridor",
+                        listOf(41.0900 to 28.8980, 41.0580 to 28.9420, 41.0250 to 28.9850),
+                        41.0250,
+                        28.9850,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
                         "ist_ne",
-                        "Inonu Cd Bosphorus",
-                        listOf(
-                            41.0405 to 28.9922,
-                            41.0390 to 28.9896,
-                            41.0379 to 28.9872,
-                            41.0370 to 28.9850
-                        ),
-                        41.0370,
-                        28.9850
+                        "Bosphorus Bridge East",
+                        listOf(41.0880 to 29.0750, 41.0560 to 29.0300, 41.0250 to 28.9850),
+                        41.0250,
+                        28.9850,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
                         "ist_se",
-                        "Siraselviler South",
-                        listOf(
-                            41.0316 to 28.9892,
-                            41.0338 to 28.9876,
-                            41.0356 to 28.9862,
-                            41.0370 to 28.9850
-                        ),
-                        41.0370,
-                        28.9850
+                        "Kadikoy & D-100 Highway",
+                        listOf(40.9620 to 29.0720, 40.9940 to 29.0280, 41.0250 to 28.9850),
+                        41.0250,
+                        28.9850,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
                         "ist_sw",
-                        "Istiklal Ave West",
-                        listOf(
-                            41.0322 to 28.9776,
-                            41.0342 to 28.9804,
-                            41.0358 to 28.9829,
-                            41.0370 to 28.9850
-                        ),
-                        41.0370,
-                        28.9850
+                        "E-5 Fatih & Bakirkoy",
+                        listOf(40.9640 to 28.8950, 40.9950 to 28.9400, 41.0250 to 28.9850),
+                        41.0250,
+                        28.9850,
+                        0.078
                     )
                 )
             ),
             CitySector(
-                id = "berlin_alexanderplatz",
-                name = "Berlin Fortress (Alexanderplatz)",
+                id = "berlin_city",
+                name = "Berlin (Whole City)",
                 city = "Berlin, Germany",
-                centerLat = 52.5219,
-                centerLng = 13.4132,
-                zoom = 16.0,
+                centerLat = 52.5200,
+                centerLng = 13.4050,
+                zoom = 13.4,
+                halfSpanLat = 0.078,
                 cachedTimestampMs = 1730980000000L,
-                tilePackageSizeKb = 4310,
-                threatRating = "CAMPAIGN · CENTRAL TRANSIT HUB",
+                tilePackageSizeKb = 6090,
+                threatRating = "WHOLE CITY · BERLIN RING & AUTOBAHN",
                 roads = listOf(
                     projectGpsPolylineToCorridor(
                         "ber_nw",
-                        "Torstrasse NW",
-                        listOf(
-                            52.5272 to 13.4045,
-                            52.5250 to 13.4080,
-                            52.5232 to 13.4108,
-                            52.5219 to 13.4132
-                        ),
-                        52.5219,
-                        13.4132
+                        "A111 Spandau & Charlottenburg",
+                        listOf(52.5820 to 13.2980, 52.5510 to 13.3520, 52.5200 to 13.4050),
+                        52.5200,
+                        13.4050,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
                         "ber_ne",
-                        "Karl-Marx-Allee East",
-                        listOf(
-                            52.5245 to 13.4228,
-                            52.5235 to 13.4192,
-                            52.5226 to 13.4160,
-                            52.5219 to 13.4132
-                        ),
-                        52.5219,
-                        13.4132
+                        "B2 Prenzlauer & Lichtenberg",
+                        listOf(52.5800 to 13.5120, 52.5500 to 13.4580, 52.5200 to 13.4050),
+                        52.5200,
+                        13.4050,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
                         "ber_se",
-                        "Alexanderstrasse South",
-                        listOf(
-                            52.5165 to 13.4196,
-                            52.5186 to 13.4172,
-                            52.5204 to 13.4150,
-                            52.5219 to 13.4132
-                        ),
-                        52.5219,
-                        13.4132
+                        "A113 Neukolln & Tempelhof",
+                        listOf(52.4580 to 13.5080, 52.4890 to 13.4560, 52.5200 to 13.4050),
+                        52.5200,
+                        13.4050,
+                        0.078
                     ),
                     projectGpsPolylineToCorridor(
                         "ber_sw",
-                        "Karl-Liebknecht-Str SW",
-                        listOf(
-                            52.5174 to 13.4038,
-                            52.5192 to 13.4072,
-                            52.5207 to 13.4104,
-                            52.5219 to 13.4132
-                        ),
-                        52.5219,
-                        13.4132
+                        "A100 West Ring & Kreuzberg",
+                        listOf(52.4600 to 13.3020, 52.4900 to 13.3540, 52.5200 to 13.4050),
+                        52.5200,
+                        13.4050,
+                        0.078
                     )
                 )
             )

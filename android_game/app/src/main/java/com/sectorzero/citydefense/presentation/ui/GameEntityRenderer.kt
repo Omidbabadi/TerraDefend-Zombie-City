@@ -18,6 +18,7 @@ import com.sectorzero.citydefense.domain.model.MapResourceNode
 import com.sectorzero.citydefense.domain.model.MilitaryUnit
 import com.sectorzero.citydefense.domain.model.ResourceNodeType
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
+import com.sectorzero.citydefense.domain.model.UnitOrderType
 import com.sectorzero.citydefense.domain.model.ZombieArchetype
 import com.sectorzero.citydefense.domain.model.ZombieHive
 import com.sectorzero.citydefense.domain.model.ZombieHostile
@@ -663,23 +664,29 @@ object GameEntityRenderer {
         animTimeSec: Float
     ) {
         val unitScale = scale * 1.05f
-        // Selection aura ring
+        // Selection aura ring (color-coded by active RTS order: Emerald=A-Move/Move, Cyan=Patrol, Amber=Hold, Orange=Focus)
         if (u.selected) {
             val selR = when (u.unitType) {
                 TrainableUnitType.HEAVY_SIEGE_TANK -> 17f
                 TrainableUnitType.RECON_HUMVEE -> 14.5f
                 else -> 13.5f
             }
+            val ringColor = when (u.orderType) {
+                UnitOrderType.HOLD -> Color(0xFFF59E0B)
+                UnitOrderType.PATROL -> Color(0xFF22D3EE)
+                UnitOrderType.FOCUS_TARGET -> Color(0xFFF97316)
+                UnitOrderType.MOVE, UnitOrderType.ATTACK_MOVE -> Color(0xFF34D399)
+            }
             drawCircle(
-                color = Color(0x3334D399),
+                color = ringColor.copy(alpha = 0.22f),
                 radius = selR * unitScale,
                 center = Offset(ux, uy)
             )
             drawCircle(
-                color = Color(0xCC34D399),
+                color = ringColor.copy(alpha = 0.88f),
                 radius = selR * unitScale,
                 center = Offset(ux, uy),
-                style = Stroke(width = 1.6f * unitScale)
+                style = Stroke(width = 1.8f * unitScale)
             )
         }
 
@@ -691,6 +698,39 @@ object GameEntityRenderer {
             headingRad = u.headingRad,
             animTimeSec = animTimeSec + (u.id % 7) * 0.5f
         )
+
+        // Persistent RTS Control Group badge [1]/[2]/[3] at top-left of unit
+        if (u.controlGroup in 1..3) {
+            val bx = ux - 11.5f * unitScale
+            val by = uy - 10.5f * unitScale
+            val bs = 8.5f * unitScale
+            drawRoundRect(
+                color = Color(0xEE0B1220),
+                topLeft = Offset(bx - bs * 0.5f, by - bs * 0.5f),
+                size = Size(bs, bs),
+                cornerRadius = CornerRadius(2f * unitScale, 2f * unitScale)
+            )
+            drawRoundRect(
+                color = Color(0xFFFACC15),
+                topLeft = Offset(bx - bs * 0.5f, by - bs * 0.5f),
+                size = Size(bs, bs),
+                cornerRadius = CornerRadius(2f * unitScale, 2f * unitScale),
+                style = Stroke(width = 1.1f * unitScale)
+            )
+            // Crisp vector pips (1, 2, or 3 golden bars inside badge)
+            val pipCount = u.controlGroup
+            val pipSpan = 2.1f * unitScale
+            val startPipX = bx - ((pipCount - 1) * pipSpan) * 0.5f
+            for (p in 0 until pipCount) {
+                drawLine(
+                    color = Color(0xFFFDE047),
+                    start = Offset(startPipX + p * pipSpan, by - 2.3f * unitScale),
+                    end = Offset(startPipX + p * pipSpan, by + 2.3f * unitScale),
+                    strokeWidth = 1.3f * unitScale,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
 
         // Golden veterancy rank chevrons/stars above veteran units (★ to ★★★)
         val vetRank = u.veteranRank

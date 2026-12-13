@@ -47,6 +47,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,6 +55,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
@@ -65,7 +68,9 @@ import com.sectorzero.citydefense.domain.model.GameScreenPhase
 import com.sectorzero.citydefense.domain.model.MapEventType
 import com.sectorzero.citydefense.domain.model.SquadStance
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
+import com.sectorzero.citydefense.domain.model.UnitOrderType
 import com.sectorzero.citydefense.domain.model.ZombieArchetype
+import com.sectorzero.citydefense.domain.usecase.FogOfWarEngine
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBlueprintArt
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameViewModel
@@ -87,6 +92,7 @@ private fun TacticalMinimap(
     modifier: Modifier = Modifier
 ) {
     val shape = CutCornerShape(6.dp)
+    val minimapFog = remember(state.fogRevision) { buildFogOverlayBitmap(state.fogGrid) }
     Box(
         modifier = modifier
             .size(64.dp)
@@ -117,34 +123,48 @@ private fun TacticalMinimap(
             drawLine(color = Color(0xFF1E293B), start = Offset(0f, mh * 0.5f), end = Offset(mw, mh * 0.5f), strokeWidth = 1f)
 
             state.districts.forEach { d ->
-                val left = (d.centerX - d.halfSpanX).coerceIn(0f, 1f) * mw
-                val top = (d.centerY - d.halfSpanY).coerceIn(0f, 1f) * mh
-                val dw = (d.halfSpanX * 2f * mw).coerceAtMost(mw - left)
-                val dh = (d.halfSpanY * 2f * mh).coerceAtMost(mh - top)
-                drawRect(
-                    color = if (d.liberated) Color(0x5522C55E) else Color(0x55EF4444),
-                    topLeft = Offset(left, top),
-                    size = Size(dw, dh)
-                )
-                if (!d.liberated && !d.hive.destroyed) {
-                    drawCircle(color = Color(0xFFFF3B30), radius = 3.2f, center = Offset(d.hive.normX * mw, d.hive.normY * mh))
+                if (d.liberated || FogOfWarEngine.isExplored(state.fogGrid, d.hive.normX, d.hive.normY)) {
+                    val left = (d.centerX - d.halfSpanX).coerceIn(0f, 1f) * mw
+                    val top = (d.centerY - d.halfSpanY).coerceIn(0f, 1f) * mh
+                    val dw = (d.halfSpanX * 2f * mw).coerceAtMost(mw - left)
+                    val dh = (d.halfSpanY * 2f * mh).coerceAtMost(mh - top)
+                    drawRect(
+                        color = if (d.liberated) Color(0x5522C55E) else Color(0x55EF4444),
+                        topLeft = Offset(left, top),
+                        size = Size(dw, dh)
+                    )
+                    if (!d.liberated && !d.hive.destroyed) {
+                        drawCircle(color = Color(0xFFFF3B30), radius = 3.0f, center = Offset(d.hive.normX * mw, d.hive.normY * mh))
+                    }
                 }
             }
 
-            drawRect(color = Color(0xFF22C55E), topLeft = Offset(0.5f * mw - 3f, 0.5f * mh - 3f), size = Size(6f, 6f))
+            // Fog of War overlay directly on Minimap so unexplored sectors stay hidden until scouted!
+            drawImage(
+                image = minimapFog,
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(mw.roundToInt().coerceAtLeast(1), mh.roundToInt().coerceAtLeast(1)),
+                filterQuality = FilterQuality.Low
+            )
+
+            drawRect(color = Color(0xFF22C55E), topLeft = Offset(0.5f * mw - 2.5f, 0.5f * mh - 2.5f), size = Size(5f, 5f))
             state.buildings.forEach { b ->
-                drawCircle(color = Color(0xFFF59E0B), radius = 1.8f, center = Offset(b.normX * mw, b.normY * mh))
+                drawCircle(color = Color(0xFFF59E0B), radius = 1.6f, center = Offset(b.normX * mw, b.normY * mh))
             }
             state.units.forEach { u ->
-                drawCircle(color = Color(0xFF38BDF8), radius = 2.2f, center = Offset(u.normX * mw, u.normY * mh))
+                drawCircle(
+                    color = if (u.selected) Color(0xFF34D399) else Color(0xFF38BDF8),
+                    radius = if (u.selected) 2.5f else 1.9f,
+                    center = Offset(u.normX * mw, u.normY * mh)
+                )
             }
             state.mapEvents.forEach { ev ->
                 val evColor = if (ev.type == MapEventType.HELICOPTER_SUPPLY_DROP) Color(0xFFFACC15) else Color(0xFF22D3EE)
-                drawCircle(color = evColor, radius = 3.4f, center = Offset(ev.normX * mw, ev.normY * mh))
+                drawCircle(color = evColor, radius = 3.2f, center = Offset(ev.normX * mw, ev.normY * mh))
             }
             state.zombies.forEach { z ->
-                if (z.archetype == ZombieArchetype.SIEGE_TITAN) {
-                    drawCircle(color = Color(0xFFF97316), radius = 3.6f, center = Offset(z.normX * mw, z.normY * mh))
+                if (z.archetype == ZombieArchetype.SIEGE_TITAN && FogOfWarEngine.isVisible(state.fogGrid, z.normX, z.normY)) {
+                    drawCircle(color = Color(0xFFF97316), radius = 3.5f, center = Offset(z.normX * mw, z.normY * mh))
                 }
             }
 
@@ -202,6 +222,13 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                     if (state.phase == GameScreenPhase.PLAYING) {
                         val ordered = viewModel.orderUnitsAlongRealRoads(nx, ny)
                         if (ordered) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                },
+                onBoxSelectUnits = { minX, minY, maxX, maxY ->
+                    if (state.phase == GameScreenPhase.PLAYING) {
+                        if (viewModel.selectUnitsInWorldRect(minX, minY, maxX, maxY)) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
                     }
                 },
                 onPanCamera = { dx, dy, bounds ->
@@ -268,7 +295,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Build off-road strongholds on real satellite cities, fortify roads with barricades, train fireteams & siege tanks, survive Blood Moon nights, and destroy all 6 Zombie Hives.",
+                                text = "Explore shrouded whole-city satellite maps through Fog of War, command numbered squads (G1-G3) with box-select & patrol orders, fortify real city highways, and liberate every district.",
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp
@@ -406,6 +433,13 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 color = Color(0xFF34D399),
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = "FOG ${state.exploredPercent}%",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace
                             )
                             val isNight = state.dayNight.phase == DayNightPhase.NIGHT
@@ -630,8 +664,8 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             modifier = Modifier.width(56.dp)
                         )
                         TacticalGameButton(
-                            label = "MOVE",
-                            subLabel = "${state.units.size}",
+                            label = "CMD",
+                            subLabel = "${state.selectedUnitCount}/${state.units.size}",
                             accentColor = TacticalPalette.AccentEmerald,
                             selected = state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
                             compact = true,
@@ -639,10 +673,19 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             modifier = Modifier.width(56.dp)
                         )
                         TacticalGameButton(
-                            label = if (state.squadStance == SquadStance.ATTACK_MOVE) "ADV" else "HOLD",
-                            accentColor = if (state.squadStance == SquadStance.ATTACK_MOVE) TacticalPalette.AccentEmerald else TacticalPalette.AccentAmber,
+                            label = "BOX",
+                            subLabel = "DRAG",
+                            accentColor = Color(0xFF22D3EE),
+                            selected = state.touchActionMode == AndroidTouchActionMode.BOX_SELECT_UNITS,
                             compact = true,
-                            onClick = { viewModel.toggleSquadStance() },
+                            onClick = {
+                                val nextMode = if (state.touchActionMode == AndroidTouchActionMode.BOX_SELECT_UNITS) {
+                                    AndroidTouchActionMode.MOVE_ARMY_ON_ROADS
+                                } else {
+                                    AndroidTouchActionMode.BOX_SELECT_UNITS
+                                }
+                                viewModel.setTouchActionMode(nextMode)
+                            },
                             modifier = Modifier.width(56.dp)
                         )
                         if (state.liberatedDistrictCount < state.totalDistrictCount) {
@@ -669,12 +712,87 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         )
                     }
 
-                    // BOTTOM-CENTER: Ultra-Slim Collapsible RTS Command Dock (~52dp when open, ~24dp when hidden!)
-                    Box(
+                    // BOTTOM-CENTER: Slim Floating RTS Control Groups (G1/G2/G3 + Orders) + Collapsible Command Dock
+                    Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(start = 62.dp, end = 6.dp)
+                            .padding(start = 62.dp, end = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
+                        // Compact RTS Unit Control Strip (Control Groups G1-G3 + Per-Unit Orders)
+                        if (state.units.isNotEmpty()) {
+                            MilitaryHudPanel(
+                                cutSize = 5.dp,
+                                borderColor = Color(0xFF2D4360)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // Persistent Control Groups G1 / G2 / G3 (tap=recall, 2x tap=focus, long-press=bind!)
+                                    for (g in 1..3) {
+                                        val gCount = state.controlGroupCount(g)
+                                        TacticalGameButton(
+                                            label = if (gCount > 0) "G$g:$gCount" else "G$g",
+                                            accentColor = if (gCount > 0) TacticalPalette.AccentYellow else Color(0xFF64748B),
+                                            selected = gCount > 0 && state.units.any { it.controlGroup == g && it.selected },
+                                            compact = true,
+                                            onClick = { viewModel.recallControlGroup(g) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                viewModel.assignSelectedToControlGroup(g)
+                                            }
+                                        )
+                                    }
+                                    TacticalGameButton(
+                                        label = "ALL",
+                                        accentColor = TacticalPalette.AccentEmerald,
+                                        selected = state.selectedUnitCount == state.units.size && state.units.isNotEmpty(),
+                                        compact = true,
+                                        onClick = { viewModel.selectAllUnits() }
+                                    )
+                                    TacticalGameButton(
+                                        label = "MV",
+                                        accentColor = Color(0xFF38BDF8),
+                                        selected = state.activeUnitOrderMode == UnitOrderType.MOVE,
+                                        compact = true,
+                                        onClick = { viewModel.setActiveUnitOrderMode(UnitOrderType.MOVE) }
+                                    )
+                                    TacticalGameButton(
+                                        label = "A-MV",
+                                        accentColor = TacticalPalette.AccentEmerald,
+                                        selected = state.activeUnitOrderMode == UnitOrderType.ATTACK_MOVE,
+                                        compact = true,
+                                        onClick = { viewModel.setActiveUnitOrderMode(UnitOrderType.ATTACK_MOVE) }
+                                    )
+                                    TacticalGameButton(
+                                        label = "PTRL",
+                                        accentColor = Color(0xFF22D3EE),
+                                        selected = state.activeUnitOrderMode == UnitOrderType.PATROL,
+                                        compact = true,
+                                        onClick = { viewModel.setActiveUnitOrderMode(UnitOrderType.PATROL) }
+                                    )
+                                    TacticalGameButton(
+                                        label = "HOLD",
+                                        accentColor = TacticalPalette.AccentAmber,
+                                        selected = state.primarySelectedUnit?.orderType == UnitOrderType.HOLD,
+                                        compact = true,
+                                        onClick = { viewModel.orderSelectedUnitsHold() }
+                                    )
+                                    TacticalGameButton(
+                                        label = "STOP",
+                                        accentColor = TacticalPalette.AccentRed,
+                                        compact = true,
+                                        onClick = { viewModel.orderSelectedUnitsStop() }
+                                    )
+                                }
+                            }
+                        }
+
                         if (!isDockExpanded) {
                             TacticalGameButton(
                                 label = "▲ BUILD / ARMY DOCK",

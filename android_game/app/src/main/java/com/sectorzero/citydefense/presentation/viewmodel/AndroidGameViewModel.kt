@@ -36,14 +36,17 @@ import com.sectorzero.citydefense.domain.model.SquadStance
 import com.sectorzero.citydefense.domain.model.SquareTerritoryZone
 import com.sectorzero.citydefense.domain.model.StoreSupplyPack
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
+import com.sectorzero.citydefense.domain.model.UnitOrderType
 import com.sectorzero.citydefense.domain.model.VisualExplosion
 import com.sectorzero.citydefense.domain.model.VisualProjectile
 import com.sectorzero.citydefense.domain.model.WorldCamera
 import com.sectorzero.citydefense.domain.model.ZombieArchetype
 import com.sectorzero.citydefense.domain.model.ZombieHostile
 import com.sectorzero.citydefense.domain.model.defaultStoreSupplyPacks
+import com.sectorzero.citydefense.domain.usecase.FogOfWarEngine
 import com.sectorzero.citydefense.domain.usecase.StreetGraph
 import com.sectorzero.citydefense.domain.usecase.StreetGraphPathfinder
+import com.sectorzero.citydefense.domain.usecase.VisionSource
 import com.sectorzero.citydefense.domain.usecase.WaveScalingEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,7 +76,11 @@ data class AndroidGameUiState(
     val gameSpeed: Int = 1,
     val screenShake: Float = 0f,
     val touchActionMode: AndroidTouchActionMode = AndroidTouchActionMode.BUILD_OR_INSPECT,
+    val activeUnitOrderMode: UnitOrderType = UnitOrderType.ATTACK_MOVE,
     val squadStance: SquadStance = SquadStance.ATTACK_MOVE,
+    val fogGrid: ByteArray = FogOfWarEngine.createEmptyGrid(),
+    val fogRevision: Int = 0,
+    val exploredPercent: Int = 0,
     val dayNight: DayNightState = DayNightState(),
     val activeDockTab: DockTabCategory = DockTabCategory.DEFENSIVE,
     val selectedBlueprint: DeployableBlueprint = DeployableBlueprint.ROTARY_TURRET,
@@ -126,6 +133,14 @@ data class AndroidGameUiState(
     val selectedBuilding: DefenseBuilding?
         get() = buildings.firstOrNull { it.id == selectedBuildingId }
 
+    val selectedUnitCount: Int
+        get() = units.count { it.selected && it.hp > 0f }
+
+    val primarySelectedUnit: MilitaryUnit?
+        get() = units.firstOrNull { it.selected && it.hp > 0f }
+
+    fun controlGroupCount(groupNum: Int): Int = units.count { it.controlGroup == groupNum && it.hp > 0f }
+
     val liberatedDistrictCount: Int
         get() = districts.count { it.liberated }
 
@@ -152,6 +167,13 @@ class AndroidGameViewModel(
     private var alertTimerSec = 0f
     private var resourcePulseTimerSec = 0f
     private var eventSpawnTimerSec = 14f
+    private var fogRecomputeTimerSec = 0f
+    private var fogAmbushCooldownSec = 8f
+    private val scoutedDistrictIds = mutableSetOf<String>()
+    private var lastTappedUnitId: Long? = null
+    private var lastUnitTapMs: Long = 0L
+    private var lastRecalledGroup: Int = 0
+    private var lastGroupRecallMs: Long = 0L
     private var scrapFracCarry = 0f
     private var fuelFracCarry = 0f
 
@@ -226,6 +248,28 @@ class AndroidGameViewModel(
             activeStreetGraphSectorId = sector.id
         }
         return activeStreetGraph
+    }
+
+    private fun buildVisionSources(
+        hqAlive: Boolean,
+        buildings: List<DefenseBuilding>,
+        units: List<MilitaryUnit>
+    ): List<VisionSource> {
+        val list = ArrayList<VisionSource>(buildings.size + units.size + 1)
+        if (hqAlive) {
+            list.add(VisionSource(0.5f, 0.5f, 0.145f))
+        }
+        for (b in buildings) {
+            if (b.hp > 0f && b.buildProgress >= 0.35f) {
+                list.add(VisionSource(b.normX, b.normY, b.visionRadiusNorm()))
+            }
+        }
+        for (u in units) {
+            if (u.hp > 0f) {
+                list.add(VisionSource(u.normX, u.normY, u.unitType.visionRadiusNorm))
+            }
+        }
+        return list
     }
 
     private fun computeCityConquestPercent(hqControlPct: Int, districts: List<CityDistrict>): Int {
@@ -335,22 +379,206 @@ class AndroidGameViewModel(
             container.soundEngine.play(SfxCue.ALERT_WARN, 0.4f)
             return false
         }
-        val targetDistrict = state.districts
-            .filter { !it.liberated && !it.hive.destroyed }
+        // Prefer nearest scouted Hive first; if none scouted yet, scout toward nearest unknown district
+        val unliberated = state.districts.filter { !it.liberated && !it.hive.destroyed }
+        val targetDistrict = unliberated
+            .filter { FogOfWarEngine.isExplored(state.fogGrid, it.hive.normX, it.hive.normY) }
             .minByOrNull { hypot(it.hive.normX - 0.5f, it.hive.normY - 0.5f) }
+            ?: unliberated.minByOrNull { hypot(it.hive.normX - 0.5f, it.hive.normY - 0.5f) }
             ?: return false
 
         _uiState.update { it.copy(squadStance = SquadStance.ATTACK_MOVE) }
-        val ordered = orderUnitsAlongRealRoads(targetDistrict.hive.normX, targetDistrict.hive.normY)
+        val ordered = orderUnitsWithOrder(
+            normX = targetDistrict.hive.normX,
+            normY = targetDistrict.hive.normY,
+            orderType = UnitOrderType.FOCUS_TARGET,
+            focusHiveId = targetDistrict.hive.id,
+            fallbackToAllIfNoneSelected = true
+        )
         if (ordered) {
             alertTimerSec = 3.2f
             _uiState.update {
                 it.copy(
-                    bannerAlert = "RAIDING ${targetDistrict.name.uppercase()} HIVE (${targetDistrict.bonusType.shortBadge})"
+                    bannerAlert = "ASSAULTING ${targetDistrict.name.uppercase()} HIVE (${targetDistrict.bonusType.shortBadge})"
                 )
             }
         }
         return ordered
+    }
+
+    fun setActiveUnitOrderMode(order: UnitOrderType) {
+        _uiState.update {
+            it.copy(
+                activeUnitOrderMode = order,
+                touchActionMode = AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
+                bannerAlert = "ORDER MODE: ${order.shortLabel} · TAP MAP TO DISPATCH SELECTED"
+            )
+        }
+        alertTimerSec = 2.0f
+    }
+
+    fun selectAllUnits() {
+        val state = _uiState.value
+        if (state.units.isEmpty()) {
+            postAlert("NO ACTIVE UNITS")
+            return
+        }
+        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.35f)
+        _uiState.update { curr ->
+            curr.copy(
+                units = curr.units.map { it.copy(selected = true) },
+                selectedBuildingId = null,
+                touchActionMode = AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
+                bannerAlert = "ALL ${curr.units.size} UNITS SELECTED"
+            )
+        }
+        alertTimerSec = 1.8f
+    }
+
+    fun selectUnitsInWorldRect(minX: Float, minY: Float, maxX: Float, maxY: Float): Boolean {
+        val state = _uiState.value
+        val loX = min(minX, maxX)
+        val hiX = max(minX, maxX)
+        val loY = min(minY, maxY)
+        val hiY = max(minY, maxY)
+        var count = 0
+        val updated = state.units.map { u ->
+            val inside = u.normX in loX..hiX && u.normY in loY..hiY
+            if (inside) count++
+            u.copy(selected = inside)
+        }
+        if (count == 0) {
+            _uiState.update { it.copy(touchActionMode = AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) }
+            postAlert("NO UNITS IN SELECTION BOX")
+            return false
+        }
+        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.4f)
+        _uiState.update {
+            it.copy(
+                units = updated,
+                selectedBuildingId = null,
+                touchActionMode = AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
+                bannerAlert = "BOX SELECTED $count UNIT${if (count == 1) "" else "S"}"
+            )
+        }
+        alertTimerSec = 2.0f
+        return true
+    }
+
+    fun assignSelectedToControlGroup(groupNum: Int) {
+        if (groupNum !in 1..3) return
+        val state = _uiState.value
+        val selCount = state.units.count { it.selected }
+        if (selCount == 0) {
+            postAlert("SELECT UNITS FIRST TO ASSIGN G$groupNum")
+            return
+        }
+        val updated = state.units.map { u ->
+            when {
+                u.selected -> u.copy(controlGroup = groupNum)
+                u.controlGroup == groupNum -> u.copy(controlGroup = 0)
+                else -> u
+            }
+        }
+        container.soundEngine.play(SfxCue.BUILD_PLACE, 0.45f)
+        _uiState.update {
+            it.copy(
+                units = updated,
+                bannerAlert = "GROUP G$groupNum BOUND ($selCount UNIT${if (selCount == 1) "" else "S"})"
+            )
+        }
+        alertTimerSec = 2.2f
+    }
+
+    fun recallControlGroup(groupNum: Int) {
+        if (groupNum !in 1..3) return
+        val state = _uiState.value
+        val members = state.units.filter { it.controlGroup == groupNum && it.hp > 0f }
+        if (members.isEmpty()) {
+            // Convenience: if group is empty and units are selected, assign them!
+            if (state.units.any { it.selected }) {
+                assignSelectedToControlGroup(groupNum)
+            } else {
+                postAlert("G$groupNum EMPTY — SELECT UNITS & LONG-PRESS G$groupNum")
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val isDoubleTap = lastRecalledGroup == groupNum && (now - lastGroupRecallMs) <= 480L
+        lastRecalledGroup = groupNum
+        lastGroupRecallMs = now
+
+        val updated = state.units.map { it.copy(selected = it.controlGroup == groupNum) }
+        val nextCam = if (isDoubleTap && state.activeSector != null) {
+            val avgX = members.map { it.normX }.average().toFloat()
+            val avgY = members.map { it.normY }.average().toFloat()
+            (state.camera ?: WorldCamera.forSector(state.activeSector)).focusOnWorldPoint(avgX, avgY, state.activeSector)
+        } else {
+            state.camera
+        }
+        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.4f)
+        _uiState.update {
+            it.copy(
+                units = updated,
+                camera = nextCam,
+                selectedBuildingId = null,
+                touchActionMode = AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
+                bannerAlert = "GROUP G$groupNum SELECTED (${members.size})${if (isDoubleTap) " · CENTERED" else ""}"
+            )
+        }
+        alertTimerSec = 1.9f
+    }
+
+    fun orderSelectedUnitsHold() {
+        val state = _uiState.value
+        if (state.units.none { it.selected }) {
+            postAlert("SELECT UNITS FIRST")
+            return
+        }
+        val updated = state.units.map { u ->
+            if (u.selected) {
+                u.copy(
+                    orderType = UnitOrderType.HOLD,
+                    roadPath = emptyList(),
+                    roadPathIndex = 0,
+                    focusHiveId = null,
+                    focusZombieId = null
+                )
+            } else u
+        }
+        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.4f)
+        _uiState.update {
+            it.copy(
+                units = updated,
+                bannerAlert = "HOLD POSITION (${updated.count { u -> u.selected }} UNITS)"
+            )
+        }
+        alertTimerSec = 2.0f
+    }
+
+    fun orderSelectedUnitsStop() {
+        val state = _uiState.value
+        if (state.units.none { it.selected }) return
+        val updated = state.units.map { u ->
+            if (u.selected) {
+                u.copy(
+                    orderType = UnitOrderType.ATTACK_MOVE,
+                    roadPath = emptyList(),
+                    roadPathIndex = 0,
+                    patrolOriginX = null,
+                    patrolOriginY = null,
+                    focusHiveId = null,
+                    focusZombieId = null
+                )
+            } else u
+        }
+        _uiState.update {
+            it.copy(
+                units = updated,
+                bannerAlert = "ORDERS CLEARED"
+            )
+        }
+        alertTimerSec = 1.6f
     }
 
     fun startOrRestartGame() {
@@ -366,9 +594,12 @@ class AndroidGameViewModel(
         hqCannonCooldownSec = 0f
         resourcePulseTimerSec = 0f
         eventSpawnTimerSec = 14f
+        fogRecomputeTimerSec = 0f
+        fogAmbushCooldownSec = 8f
+        scoutedDistrictIds.clear()
         scrapFracCarry = 0f
         fuelFracCarry = 0f
-        alertTimerSec = 4.5f
+        alertTimerSec = 4.8f
 
         val ctrl = container.roadPathfinder.calculateMapControlPercentage(emptyList(), true)
         val sector = curr.activeSector
@@ -384,6 +615,40 @@ class AndroidGameViewModel(
         val blendedPct = computeCityConquestPercent(ctrl.playerPercent, freshDistricts)
         val resetCamera = sector?.let { WorldCamera.forSector(it) }
 
+        // Deploy 1 FREE Starter Recon Humvee (Group G1) so player can immediately explore Fog of War!
+        val starterUnits = if (sector != null) {
+            val roadExit = container.roadPathfinder.projectPointToNearestRoad(0.50f, 0.45f, sector.roads)
+            val (hpBase, dmgBase, rangePx, fireRate, spd) = unitBaseStats(TrainableUnitType.RECON_HUMVEE)
+            val hp = hpBase * troopHpMultiplier(wallet)
+            listOf(
+                MilitaryUnit(
+                    id = nextEntityId++,
+                    unitType = TrainableUnitType.RECON_HUMVEE,
+                    ownerBuildingId = null,
+                    selected = true,
+                    normX = roadExit.x,
+                    normY = roadExit.y,
+                    rallyX = roadExit.x,
+                    rallyY = roadExit.y,
+                    roadPath = emptyList(),
+                    hp = hp,
+                    maxHp = hp,
+                    rangePx = rangePx,
+                    damage = dmgBase * damageMultiplier(wallet, freshDistricts),
+                    fireRatePerSec = fireRate,
+                    speedNormPerSec = spd * troopSpeedMultiplier(wallet, freshDistricts),
+                    controlGroup = 1,
+                    orderType = UnitOrderType.ATTACK_MOVE
+                )
+            )
+        } else emptyList()
+        val (supUsed, supCap) = container.roadPathfinder.computeUnitSupply(emptyList(), starterUnits, freshDistricts)
+
+        val initialFog = FogOfWarEngine.recomputeVisibility(
+            previousGrid = FogOfWarEngine.createEmptyGrid(),
+            sources = buildVisionSources(true, emptyList(), starterUnits)
+        )
+
         container.soundEngine.play(SfxCue.BUILD_PLACE, 0.5f)
         if (sector != null) {
             container.mapTileEngine.prefetchCitySectorTiles(sector, curr.mapTileStyle)
@@ -396,15 +661,19 @@ class AndroidGameViewModel(
                 gameSpeed = 1,
                 screenShake = 0f,
                 touchActionMode = AndroidTouchActionMode.BUILD_OR_INSPECT,
+                activeUnitOrderMode = UnitOrderType.ATTACK_MOVE,
                 squadStance = SquadStance.ATTACK_MOVE,
+                fogGrid = initialFog.grid,
+                fogRevision = it.fogRevision + 1,
+                exploredPercent = initialFog.exploredPercent,
                 dayNight = DayNightState(),
                 scrap = 460,
                 scrapPerSec = 0f,
                 fuel = 75,
                 fuelPerSec = 1.5f,
                 powerGrid = power,
-                unitSupplyUsed = 0,
-                unitSupplyCap = 6,
+                unitSupplyUsed = supUsed,
+                unitSupplyCap = supCap,
                 hasTechLab = false,
                 primaryHqHp = maxHp,
                 primaryHqMaxHp = maxHp,
@@ -424,13 +693,13 @@ class AndroidGameViewModel(
                 mapEvents = emptyList(),
                 floatingPopups = emptyList(),
                 buildings = emptyList(),
-                units = emptyList(),
+                units = starterUnits,
                 zombies = emptyList(),
                 projectiles = emptyList(),
                 explosions = emptyList(),
                 selectedBuildingId = null,
                 victoryAchieved = false,
-                bannerAlert = "REAL CITY STREETS LOADED · BLOCK ROADS WITH BARRICADES & C4 MINES!"
+                bannerAlert = "WHOLE CITY FOG ACTIVE · SEND G1 RECON HUMVEE TO EXPLORE!"
             )
         }
     }
@@ -487,7 +756,9 @@ class AndroidGameViewModel(
                     rallyX = u.rallyX,
                     rallyY = u.rallyY,
                     hp = u.hp,
-                    maxHp = u.maxHp
+                    maxHp = u.maxHp,
+                    controlGroup = u.controlGroup,
+                    kills = u.kills
                 )
             },
             districts = state.districts.map { d ->
@@ -497,7 +768,8 @@ class AndroidGameViewModel(
                     hiveHp = d.hive.hp,
                     hiveDestroyed = d.hive.destroyed
                 )
-            }
+            },
+            fogExploredMask = FogOfWarEngine.encodeExploredMask(state.fogGrid)
         )
     }
 
@@ -563,7 +835,9 @@ class AndroidGameViewModel(
                 rangePx = rangePx,
                 damage = baseDmg * if (ut == TrainableUnitType.RIFLE_SOLDIER) 1f else dmgMult,
                 fireRatePerSec = fireRate,
-                speedNormPerSec = speed * spdMult
+                speedNormPerSec = speed * spdMult,
+                kills = su.kills,
+                controlGroup = su.controlGroup.coerceIn(0, 3)
             )
         }
 
@@ -597,6 +871,18 @@ class AndroidGameViewModel(
         container.mapTileEngine.prefetchCitySectorTiles(sector, tileStyle)
         container.soundEngine.play(SfxCue.BUILD_PLACE, 0.55f)
 
+        val decodedFog = FogOfWarEngine.decodeExploredMask(snap.fogExploredMask)
+        val restoredFog = FogOfWarEngine.recomputeVisibility(
+            previousGrid = decodedFog,
+            sources = buildVisionSources(snap.primaryHqHp > 0f, restoredBuildings, restoredUnits)
+        )
+        scoutedDistrictIds.clear()
+        restoredDistricts.forEach { d ->
+            if (d.liberated || FogOfWarEngine.isExplored(restoredFog.grid, d.hive.normX, d.hive.normY)) {
+                scoutedDistrictIds.add(d.id)
+            }
+        }
+
         _uiState.update {
             it.copy(
                 phase = GameScreenPhase.PLAYING,
@@ -604,6 +890,9 @@ class AndroidGameViewModel(
                 camera = WorldCamera.forSector(sector),
                 mapTileStyle = tileStyle,
                 squadStance = stance,
+                fogGrid = restoredFog.grid,
+                fogRevision = it.fogRevision + 1,
+                exploredPercent = restoredFog.exploredPercent,
                 dayNight = DayNightState(
                     dayNumber = snap.dayNumber,
                     phase = dnPhase,
@@ -842,24 +1131,94 @@ class AndroidGameViewModel(
         val state = _uiState.value
         val sector = state.activeSector ?: return false
 
-        // 1. Tapping a live Supply Drop or Survivor SOS beacon ALWAYS dispatches your squads to grab it!
+        // 1. Tapping a live Supply Drop or Survivor SOS beacon dispatches selected squads (or all if none selected)
         val tappedEvent = state.mapEvents.firstOrNull { ev ->
             hypot((ev.normX - normX) * worldWidthPx, (ev.normY - normY) * worldHeightPx) <= 38f
         }
         if (tappedEvent != null && state.units.isNotEmpty()) {
-            _uiState.update { it.copy(squadStance = SquadStance.ATTACK_MOVE) }
-            val dispatched = orderUnitsAlongRealRoads(tappedEvent.normX, tappedEvent.normY)
+            val dispatched = orderUnitsWithOrder(
+                normX = tappedEvent.normX,
+                normY = tappedEvent.normY,
+                orderType = UnitOrderType.ATTACK_MOVE,
+                fallbackToAllIfNoneSelected = true
+            )
             if (dispatched) {
                 postAlert("SQUADS EN ROUTE TO ${tappedEvent.type.shortLabel}!")
             }
             return dispatched
         }
 
-        if (state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) {
-            return orderUnitsAlongRealRoads(normX, normY)
+        // 2. Tap a friendly military unit to select it (double-tap selects all units of that same type!)
+        val tappedUnit = state.units.firstOrNull { u ->
+            u.hp > 0f && hypot((u.normX - normX) * worldWidthPx, (u.normY - normY) * worldHeightPx) <= 34f
+        }
+        if (tappedUnit != null) {
+            val now = System.currentTimeMillis()
+            val isDoubleTap = lastTappedUnitId == tappedUnit.id && (now - lastUnitTapMs) <= 440L
+            lastTappedUnitId = tappedUnit.id
+            lastUnitTapMs = now
+            val nextUnits = if (isDoubleTap) {
+                state.units.map { it.copy(selected = it.unitType == tappedUnit.unitType) }
+            } else {
+                state.units.map { it.copy(selected = it.id == tappedUnit.id) }
+            }
+            val selCount = nextUnits.count { it.selected }
+            container.soundEngine.play(SfxCue.UNIT_ORDER, 0.35f)
+            _uiState.update {
+                it.copy(
+                    units = nextUnits,
+                    selectedBuildingId = null,
+                    touchActionMode = AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
+                    bannerAlert = if (isDoubleTap) {
+                        "SELECTED ALL $selCount ${tappedUnit.unitType.displayName.uppercase()}S"
+                    } else {
+                        val grpTag = if (tappedUnit.controlGroup > 0) " [G${tappedUnit.controlGroup}]" else ""
+                        "${tappedUnit.unitType.displayName.uppercase()}$grpTag SELECTED · TAP TO ORDER"
+                    }
+                )
+            }
+            alertTimerSec = 2.0f
+            return true
         }
 
-        // 2. Tap existing building to inspect/upgrade/repair/salvage
+        // 3. In Unit Command mode, tap a discovered Hive or visible Zombie to FOCUS FIRE, or tap map to Move/A-Move/Patrol
+        if (state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) {
+            val tappedHiveDistrict = state.districts.firstOrNull { d ->
+                !d.liberated && !d.hive.destroyed &&
+                    FogOfWarEngine.isExplored(state.fogGrid, d.hive.normX, d.hive.normY) &&
+                    hypot((d.hive.normX - normX) * worldWidthPx, (d.hive.normY - normY) * worldHeightPx) <= 42f
+            }
+            if (tappedHiveDistrict != null) {
+                return orderUnitsWithOrder(
+                    normX = tappedHiveDistrict.hive.normX,
+                    normY = tappedHiveDistrict.hive.normY,
+                    orderType = UnitOrderType.FOCUS_TARGET,
+                    focusHiveId = tappedHiveDistrict.hive.id,
+                    fallbackToAllIfNoneSelected = true
+                )
+            }
+            val tappedZombie = state.zombies.firstOrNull { z ->
+                FogOfWarEngine.isVisible(state.fogGrid, z.normX, z.normY) &&
+                    hypot((z.normX - normX) * worldWidthPx, (z.normY - normY) * worldHeightPx) <= 36f
+            }
+            if (tappedZombie != null) {
+                return orderUnitsWithOrder(
+                    normX = tappedZombie.normX,
+                    normY = tappedZombie.normY,
+                    orderType = UnitOrderType.FOCUS_TARGET,
+                    focusZombieId = tappedZombie.id,
+                    fallbackToAllIfNoneSelected = true
+                )
+            }
+            return orderUnitsWithOrder(
+                normX = normX,
+                normY = normY,
+                orderType = state.activeUnitOrderMode,
+                fallbackToAllIfNoneSelected = true
+            )
+        }
+
+        // 4. Tap existing building to inspect/upgrade/repair/salvage
         val hitBuilding = state.buildings.firstOrNull { b ->
             hypot((b.normX - normX) * worldWidthPx, (b.normY - normY) * worldHeightPx) <= 34f
         }
@@ -956,6 +1315,11 @@ class AndroidGameViewModel(
             units = state.units,
             maxBuildingSlots = state.maxBuildingSlots
         )
+        if (!FogOfWarEngine.isExplored(state.fogGrid, normX, normY)) {
+            postAlert("SCOUT THIS AREA FIRST — UNEXPLORED FOG!")
+            container.soundEngine.play(SfxCue.ALERT_WARN, 0.35f)
+            return false
+        }
         if (!check.valid) {
             postAlert(check.reason)
             container.soundEngine.play(SfxCue.ALERT_WARN, 0.35f)
@@ -1036,6 +1400,22 @@ class AndroidGameViewModel(
     }
 
     fun orderUnitsAlongRealRoads(normX: Float, normY: Float): Boolean {
+        return orderUnitsWithOrder(
+            normX = normX,
+            normY = normY,
+            orderType = _uiState.value.activeUnitOrderMode,
+            fallbackToAllIfNoneSelected = true
+        )
+    }
+
+    fun orderUnitsWithOrder(
+        normX: Float,
+        normY: Float,
+        orderType: UnitOrderType,
+        focusHiveId: String? = null,
+        focusZombieId: Long? = null,
+        fallbackToAllIfNoneSelected: Boolean = false
+    ): Boolean {
         val state = _uiState.value
         val sector = state.activeSector ?: return false
         if (state.units.isEmpty()) {
@@ -1043,41 +1423,80 @@ class AndroidGameViewModel(
             return false
         }
 
+        val hasSelection = state.units.any { it.selected }
+        if (!hasSelection && !fallbackToAllIfNoneSelected) {
+            postAlert("SELECT A UNIT OR GROUP FIRST")
+            return false
+        }
+
         val graph = ensureStreetGraph(sector)
         val snapped = container.roadPathfinder.projectPointToNearestRoad(normX, normY, sector.roads)
-        val updatedUnits = state.units.mapIndexed { idx, u ->
-            val angle = (idx.toDouble() / max(1, state.units.size)) * Math.PI * 2.0
-            val spread = if (state.units.size > 1) 0.012f else 0f
-            val destX = snapped.x + (cos(angle) * spread).toFloat()
-            val destY = snapped.y + (sin(angle) * spread).toFloat()
-            val streetPath = StreetGraphPathfinder.findStreetPath(
-                graph = graph,
-                startX = u.normX,
-                startY = u.normY,
-                targetX = destX,
-                targetY = destY
-            )
-            val finalPt = streetPath.lastOrNull()
-            u.copy(
-                selected = true,
-                roadPath = streetPath,
-                roadPathIndex = 0,
-                rallyX = finalPt?.x ?: snapped.x,
-                rallyY = finalPt?.y ?: snapped.y
-            )
+        val orderedCount = if (hasSelection) state.units.count { it.selected } else state.units.size
+        var selIdx = 0
+        val updatedUnits = state.units.map { u ->
+            val shouldCommand = if (hasSelection) u.selected else true
+            if (!shouldCommand) {
+                u
+            } else {
+                val angle = (selIdx.toDouble() / max(1, orderedCount)) * Math.PI * 2.0
+                selIdx++
+                val spread = if (orderedCount > 1) 0.014f else 0f
+                // Allow scouts/units to explore slightly off-highway into fog if player tapped far from a highway
+                val destBaseX = if (snapped.distance <= 0.09f) snapped.x else normX.coerceIn(0.04f, 0.96f)
+                val destBaseY = if (snapped.distance <= 0.09f) snapped.y else normY.coerceIn(0.04f, 0.96f)
+                val destX = (destBaseX + (cos(angle) * spread).toFloat()).coerceIn(0.03f, 0.97f)
+                val destY = (destBaseY + (sin(angle) * spread).toFloat()).coerceIn(0.03f, 0.97f)
+                val basePath = StreetGraphPathfinder.findStreetPath(
+                    graph = graph,
+                    startX = u.normX,
+                    startY = u.normY,
+                    targetX = destX,
+                    targetY = destY
+                )
+                val streetPath = if (hypot((basePath.lastOrNull()?.x ?: destX) - destX, (basePath.lastOrNull()?.y ?: destY) - destY) > 0.025f) {
+                    basePath + com.sectorzero.citydefense.domain.model.GeoPoint(destX, destY)
+                } else {
+                    basePath
+                }
+                val finalPt = streetPath.lastOrNull()
+                u.copy(
+                    selected = true,
+                    orderType = orderType,
+                    roadPath = streetPath,
+                    roadPathIndex = 0,
+                    rallyX = finalPt?.x ?: destX,
+                    rallyY = finalPt?.y ?: destY,
+                    patrolOriginX = if (orderType == UnitOrderType.PATROL) u.normX else null,
+                    patrolOriginY = if (orderType == UnitOrderType.PATROL) u.normY else null,
+                    patrolHeadingToTarget = true,
+                    focusHiveId = focusHiveId,
+                    focusZombieId = focusZombieId
+                )
+            }
         }
 
         container.soundEngine.play(SfxCue.UNIT_ORDER, 0.55f)
-        alertTimerSec = 2.5f
+        alertTimerSec = 2.3f
+        val orderLabel = when (orderType) {
+            UnitOrderType.PATROL -> "PATROLLING"
+            UnitOrderType.FOCUS_TARGET -> "FOCUS FIRE"
+            UnitOrderType.MOVE -> "MOVING"
+            UnitOrderType.HOLD -> "HOLDING"
+            UnitOrderType.ATTACK_MOVE -> "ATTACK-MOVE"
+        }
         _uiState.update {
             it.copy(
                 units = updatedUnits,
-                rallyPointNormX = snapped.x,
-                rallyPointNormY = snapped.y,
-                bannerAlert = "ROUTED ${updatedUnits.size} UNITS ALONG REAL CITY STREETS"
+                rallyPointNormX = destPoint(snapped.x, snapped.y, normX, normY, snapped.distance).first,
+                rallyPointNormY = destPoint(snapped.x, snapped.y, normX, normY, snapped.distance).second,
+                bannerAlert = "$orderLabel: $orderedCount UNIT${if (orderedCount == 1) "" else "S"}"
             )
         }
         return true
+    }
+
+    private fun destPoint(sx: Float, sy: Float, nx: Float, ny: Float, dist: Float): Pair<Float, Float> {
+        return if (dist <= 0.09f) Pair(sx, sy) else Pair(nx.coerceIn(0.04f, 0.96f), ny.coerceIn(0.04f, 0.96f))
     }
 
     fun trainUnit(unitType: TrainableUnitType): Boolean {
@@ -1832,42 +2251,84 @@ class AndroidGameViewModel(
             }
         }
 
-        // 4. Advance Friendly Military Units (with Veterancy Rank-Ups!)
-        val allowMarch = state.squadStance == SquadStance.ATTACK_MOVE
+        // 4. Advance Friendly Military Units (Per-Unit RTS Orders: MOVE, A-MOVE, PATROL, HOLD, FOCUS_TARGET!)
+        val globalHold = state.squadStance == SquadStance.HOLD_LINE
         for (uIdx in unitsMutable.indices) {
             val u = unitsMutable[uIdx]
             if (u.hp <= 0f) continue
-            val wp = u.roadPath.getOrNull(u.roadPathIndex)
             var nx = u.normX
             var ny = u.normY
+            var curPath = u.roadPath
             var nextIdx = u.roadPathIndex
+            var curPatrolToTarget = u.patrolHeadingToTarget
+            var curFocusHive = u.focusHiveId
+            var curFocusZombie = u.focusZombieId
             var heading = u.headingRad
             var curKills = u.kills
             var curHp = u.hp
             var curMaxHp = u.maxHp
 
-            if (allowMarch && wp != null) {
+            var cd = max(0f, u.cooldown - dt)
+            val unitRangeNorm = u.rangePx / 1000f
+
+            // Acquire target: honor explicit FOCUS_TARGET first, else nearest zombie/hive in weapon range
+            var zIdx = -1
+            var hiveIdx = -1
+            if (curFocusZombie != null) {
+                val fz = zombiesMutable.indexOfFirst { it.id == curFocusZombie }
+                if (fz < 0) {
+                    curFocusZombie = null
+                } else if (hypot(zombiesMutable[fz].normX - nx, zombiesMutable[fz].normY - ny) <= unitRangeNorm) {
+                    zIdx = fz
+                }
+            }
+            if (zIdx < 0 && curFocusHive != null) {
+                val fh = districtsMutable.indexOfFirst { it.hive.id == curFocusHive && !it.liberated && !it.hive.destroyed }
+                if (fh < 0) {
+                    curFocusHive = null
+                } else if (hypot(districtsMutable[fh].hive.normX - nx, districtsMutable[fh].hive.normY - ny) <= unitRangeNorm) {
+                    hiveIdx = fh
+                }
+            }
+            if (zIdx < 0 && hiveIdx < 0) {
+                zIdx = zombiesMutable.indexOfFirst { z -> hypot(z.normX - nx, z.normY - ny) <= unitRangeNorm }
+                if (zIdx < 0) {
+                    hiveIdx = districtsMutable.indexOfFirst { d ->
+                        !d.liberated && !d.hive.destroyed && hypot(d.hive.normX - nx, d.hive.normY - ny) <= unitRangeNorm
+                    }
+                }
+            }
+
+            val inCombat = zIdx >= 0 || hiveIdx >= 0
+            val shouldMarch = when (u.orderType) {
+                UnitOrderType.HOLD -> false
+                UnitOrderType.MOVE -> true
+                UnitOrderType.ATTACK_MOVE -> !globalHold && !inCombat
+                UnitOrderType.PATROL -> !inCombat
+                UnitOrderType.FOCUS_TARGET -> !inCombat
+            }
+
+            val wp = curPath.getOrNull(nextIdx)
+            if (shouldMarch && wp != null) {
                 val dx = wp.x - nx
                 val dy = wp.y - ny
                 val dist = hypot(dx, dy)
-                if (dist > 0.005f) {
+                if (dist > 0.006f) {
                     val step = min(dist, u.speedNormPerSec * dt)
                     nx += (dx / dist) * step
                     ny += (dy / dist) * step
                     heading = atan2(dy, dx)
-                } else if (nextIdx < u.roadPath.size - 1) {
+                } else if (nextIdx < curPath.size - 1) {
                     nextIdx += 1
+                } else if (u.orderType == UnitOrderType.PATROL && u.patrolOriginX != null && u.patrolOriginY != null) {
+                    // Reverse patrol loop endlessly between patrolOrigin and rally point!
+                    curPatrolToTarget = !curPatrolToTarget
+                    val destX = if (curPatrolToTarget) u.rallyX else u.patrolOriginX
+                    val destY = if (curPatrolToTarget) u.rallyY else u.patrolOriginY
+                    curPath = StreetGraphPathfinder.findStreetPath(graph, nx, ny, destX, destY)
+                    nextIdx = 0
                 }
             }
-
-            var cd = max(0f, u.cooldown - dt)
-            val unitRangeNorm = u.rangePx / 1000f
-            val zIdx = zombiesMutable.indexOfFirst { z -> hypot(z.normX - nx, z.normY - ny) <= unitRangeNorm }
-            val hiveIdx = if (zIdx < 0) {
-                districtsMutable.indexOfFirst { d ->
-                    !d.liberated && !d.hive.destroyed && hypot(d.hive.normX - nx, d.hive.normY - ny) <= unitRangeNorm
-                }
-            } else -1
 
             if ((zIdx >= 0 || hiveIdx >= 0) && cd <= 0f) {
                 val prevVet = u.veteranRank
@@ -1934,7 +2395,11 @@ class AndroidGameViewModel(
             unitsMutable[uIdx] = u.copy(
                 normX = nx,
                 normY = ny,
+                roadPath = curPath,
                 roadPathIndex = nextIdx,
+                patrolHeadingToTarget = curPatrolToTarget,
+                focusHiveId = curFocusHive,
+                focusZombieId = curFocusZombie,
                 cooldown = cd,
                 headingRad = heading,
                 kills = curKills,
@@ -2048,6 +2513,79 @@ class AndroidGameViewModel(
 
         val survivingBuildings = buildingsMutable.filter { it.hp > 0f }
         val survivingUnits = unitsMutable.filter { it.hp > 0f }
+        val finalZombiesList = marchedZombies.toMutableList()
+
+        // 5B. Recompute 3-State Fog of War & Trigger Exploration Bonuses + Fog Ambushes!
+        fogRecomputeTimerSec -= dt
+        fogAmbushCooldownSec = max(0f, fogAmbushCooldownSec - dt)
+        var nextFogGrid = state.fogGrid
+        var nextFogRev = state.fogRevision
+        var nextExploredPct = state.exploredPercent
+        if (fogRecomputeTimerSec <= 0f) {
+            fogRecomputeTimerSec = 0.20f
+            val fogRes = FogOfWarEngine.recomputeVisibility(
+                previousGrid = state.fogGrid,
+                sources = buildVisionSources(baseHp > 0f, survivingBuildings, survivingUnits)
+            )
+            nextFogGrid = fogRes.grid
+            nextFogRev = state.fogRevision + 1
+            nextExploredPct = fogRes.exploredPercent
+
+            if (fogRes.newlyExploredCells >= 8) {
+                val scoutReward = min(35, (fogRes.newlyExploredCells / 4) * 5)
+                if (scoutReward > 0) {
+                    scrapEarned += scoutReward
+                    val leadScout = survivingUnits.maxByOrNull { hypot(it.normX - 0.5f, it.normY - 0.5f) }
+                    if (leadScout != null) {
+                        addPopup(leadScout.normX, leadScout.normY, "INTEL +${scoutReward}S", 0xFF38BDF8L)
+                    }
+                }
+            }
+
+            // District Hive discovery + Fog Ambush!
+            val waveProf = container.waveScalingEngine.getWaveScaling(wave)
+            for (d in districtsMutable) {
+                if (!d.liberated && !d.hive.destroyed &&
+                    d.id !in scoutedDistrictIds &&
+                    FogOfWarEngine.isVisible(nextFogGrid, d.hive.normX, d.hive.normY)
+                ) {
+                    scoutedDistrictIds.add(d.id)
+                    val ambushTypes = if (d.hive.tier >= 2) {
+                        listOf(ZombieArchetype.RUNNER, ZombieArchetype.SPITTER, ZombieArchetype.WALKER)
+                    } else {
+                        listOf(ZombieArchetype.RUNNER, ZombieArchetype.RUNNER, ZombieArchetype.WALKER)
+                    }
+                    ambushTypes.forEachIndexed { aIdx, arch ->
+                        val offX = (d.hive.normX + (aIdx - 1) * 0.014f).coerceIn(0.05f, 0.95f)
+                        val offY = (d.hive.normY + 0.012f).coerceIn(0.05f, 0.95f)
+                        finalZombiesList.add(createGraphZombie(arch, offX, offY, 0, waveProf, 1.08f))
+                    }
+                    nextAlert = "SCOUTED ${d.name.uppercase()} HIVE! FOG AMBUSH DETECTED!"
+                    alertTimerSec = 3.6f
+                    nextShake = max(nextShake, 0.35f)
+                    addPopup(d.hive.normX, d.hive.normY, "AMBUSH!", 0xFFEF4444L)
+                    container.soundEngine.play(SfxCue.ALERT_WARN, 0.65f)
+                }
+            }
+
+            // Deep-Fog Street Ambush when scouting far from HQ
+            if (fogRes.newlyExploredCells >= 14 && fogAmbushCooldownSec <= 0f) {
+                val farScout = survivingUnits.firstOrNull { hypot(it.normX - 0.5f, it.normY - 0.5f) >= 0.24f }
+                if (farScout != null && Random.nextFloat() < 0.38f) {
+                    fogAmbushCooldownSec = 20f
+                    val ambX = (farScout.normX + cos(farScout.headingRad) * 0.085f).coerceIn(0.06f, 0.94f)
+                    val ambY = (farScout.normY + sin(farScout.headingRad) * 0.085f).coerceIn(0.06f, 0.94f)
+                    val snapAmb = container.roadPathfinder.projectPointToNearestRoad(ambX, ambY, sector.roads)
+                    finalZombiesList.add(createGraphZombie(ZombieArchetype.RUNNER, snapAmb.x, snapAmb.y, snapAmb.roadIndex, waveProf, 1.12f))
+                    finalZombiesList.add(createGraphZombie(ZombieArchetype.WALKER, snapAmb.x, snapAmb.y, snapAmb.roadIndex, waveProf, 1.05f))
+                    addPopup(snapAmb.x, snapAmb.y, "FOG AMBUSH!", 0xFFF97316L)
+                    nextAlert = "FOG AMBUSH! HOSTILES EMERGING AHEAD OF SCOUTS!"
+                    alertTimerSec = 3.0f
+                    container.soundEngine.play(SfxCue.ALERT_WARN, 0.55f)
+                }
+            }
+        }
+
         val ctrl = container.roadPathfinder.calculateMapControlPercentage(survivingBuildings, baseHp > 0f)
         val finalNodes = container.roadPathfinder.evaluateResourceNodes(evalNodes, ctrl.squareHqZones, survivingBuildings)
         val finalPower = container.roadPathfinder.computePowerGrid(survivingBuildings, finalNodes, districtsMutable)
@@ -2108,6 +2646,9 @@ class AndroidGameViewModel(
                 firstTimeConquestBonusAwarded = it.firstTimeConquestBonusAwarded || isFirstConquest,
                 screenShake = nextShake,
                 dayNight = nextDayNight,
+                fogGrid = nextFogGrid,
+                fogRevision = nextFogRev,
+                exploredPercent = nextExploredPct,
                 scrap = it.scrap + scrapEarned,
                 scrapPerSec = refineryScrapRate + nodeScrapRate,
                 fuel = it.fuel + fuelEarned,
@@ -2136,7 +2677,7 @@ class AndroidGameViewModel(
                 buildings = survivingBuildings,
                 selectedBuildingId = selectedStillAlive,
                 units = survivingUnits,
-                zombies = marchedZombies,
+                zombies = finalZombiesList,
                 projectiles = newProjectiles.takeLast(90),
                 explosions = newExplosions.takeLast(45),
                 bannerAlert = nextAlert

@@ -48,7 +48,7 @@ object CampaignSerializer {
 
         val uSection = snapshot.units.joinToString(ITEM_SEP) { u ->
             listOf(
-                u.id, u.unitTypeName, u.normX, u.normY, u.rallyX, u.rallyY, u.hp, u.maxHp
+                u.id, u.unitTypeName, u.normX, u.normY, u.rallyX, u.rallyY, u.hp, u.maxHp, u.controlGroup, u.kills
             ).joinToString(FIELD_SEP)
         }
 
@@ -58,7 +58,7 @@ object CampaignSerializer {
             ).joinToString(FIELD_SEP)
         }
 
-        return listOf(header, bSection, uSection, dSection).joinToString(SECTION_SEP)
+        return listOf(header, bSection, uSection, dSection, clean(snapshot.fogExploredMask)).joinToString(SECTION_SEP)
     }
 
     fun decode(raw: String): ActiveCampaignSnapshot? {
@@ -100,7 +100,9 @@ object CampaignSerializer {
                         rallyX = f[4].toFloat(),
                         rallyY = f[5].toFloat(),
                         hp = f[6].toFloat(),
-                        maxHp = f[7].toFloat()
+                        maxHp = f[7].toFloat(),
+                        controlGroup = f.getOrNull(8)?.toIntOrNull() ?: 0,
+                        kills = f.getOrNull(9)?.toIntOrNull() ?: 0
                     )
                 }
             }
@@ -138,7 +140,8 @@ object CampaignSerializer {
                 squadStanceName = h[16],
                 buildings = buildings,
                 units = units,
-                districts = districts
+                districts = districts,
+                fogExploredMask = sections.getOrNull(4).orEmpty()
             )
         }.getOrNull()
     }

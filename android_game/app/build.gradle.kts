@@ -12,8 +12,8 @@ android {
         applicationId = "com.sectorzero.citydefense"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "3.0.0"
+        versionCode = 9
+        versionName = "4.0.0"
 
         vectorDrawables {
             useSupportLibrary = true
