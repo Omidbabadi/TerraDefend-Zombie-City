@@ -65,6 +65,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
+data class DragPlacementPreview(
+    val blueprint: DeployableBlueprint,
+    val normX: Float,
+    val normY: Float,
+    val roadAngleRad: Float = 0f,
+    val valid: Boolean = false,
+    val reason: String = ""
+)
+
 data class AndroidGameUiState(
     val phase: GameScreenPhase = GameScreenPhase.TITLE,
     val cachedSectors: List<CitySector> = emptyList(),
@@ -1025,11 +1034,13 @@ class AndroidGameViewModel(
     }
 
     fun selectBlueprint(blueprint: DeployableBlueprint) {
+        alertTimerSec = 2.4f
         _uiState.update {
             it.copy(
                 selectedBlueprint = blueprint,
                 selectedBuildingId = null,
-                touchActionMode = AndroidTouchActionMode.BUILD_OR_INSPECT
+                touchActionMode = AndroidTouchActionMode.BUILD_OR_INSPECT,
+                bannerAlert = "DRAG ${blueprint.displayName.uppercase()} CARD ONTO MAP TO PLACE"
             )
         }
     }
@@ -1227,7 +1238,75 @@ class AndroidGameViewModel(
             return true
         }
 
-        val bp = state.selectedBlueprint
+        // Building placement now uses Tap-and-Drag from the build dock (no accidental single-tap placement!)
+        if (state.selectedBuildingId != null) {
+            _uiState.update { it.copy(selectedBuildingId = null) }
+            return true
+        }
+        postAlert("DRAG A BUILD CARD ONTO THE MAP TO PLACE BUILDINGS")
+        return false
+    }
+
+    /**
+     * Live validation & road-snapping preview while the player drags a build card over the satellite map.
+     */
+    fun previewBlueprintPlacement(
+        blueprint: DeployableBlueprint,
+        normX: Float,
+        normY: Float
+    ): DragPlacementPreview {
+        val state = _uiState.value
+        val sector = state.activeSector ?: return DragPlacementPreview(blueprint, normX, normY, 0f, false, "NO SECTOR")
+
+        if (blueprint == DeployableBlueprint.ORBITAL_AIRSTRIKE) {
+            val inBounds = normX in 0.04f..0.96f && normY in 0.06f..0.92f
+            val canAfford = state.scrap >= blueprint.flatCostScrap && state.fuel >= blueprint.costFuel
+            val reason = when {
+                !inBounds -> "OUTSIDE CITY"
+                !canAfford -> "NEED ${blueprint.flatCostScrap}S / ${blueprint.costFuel}F"
+                else -> "RELEASE TO STRIKE"
+            }
+            return DragPlacementPreview(blueprint, normX, normY, 0f, inBounds && canAfford, reason)
+        }
+
+        val check = container.roadPathfinder.validateOffRoadBuildingPlacement(
+            normX = normX,
+            normY = normY,
+            blueprint = blueprint,
+            sector = sector,
+            buildings = state.buildings,
+            units = state.units,
+            maxBuildingSlots = state.maxBuildingSlots
+        )
+        val sx = check.snappedX ?: normX
+        val sy = check.snappedY ?: normY
+
+        if (!FogOfWarEngine.isExplored(state.fogGrid, sx, sy)) {
+            return DragPlacementPreview(blueprint, sx, sy, check.snappedAngleRad, false, "UNEXPLORED FOG")
+        }
+        if (!check.valid) {
+            return DragPlacementPreview(blueprint, sx, sy, check.snappedAngleRad, false, check.reason)
+        }
+        if (state.scrap < blueprint.flatCostScrap) {
+            return DragPlacementPreview(blueprint, sx, sy, check.snappedAngleRad, false, "NEED ${blueprint.flatCostScrap} SCRAP")
+        }
+        if (state.fuel < blueprint.costFuel) {
+            return DragPlacementPreview(blueprint, sx, sy, check.snappedAngleRad, false, "NEED ${blueprint.costFuel} FUEL")
+        }
+        return DragPlacementPreview(blueprint, sx, sy, check.snappedAngleRad, true, "DROP TO BUILD")
+    }
+
+    /**
+     * Places a dragged blueprint at (normX, normY) when released onto a valid map location.
+     */
+    fun tryPlaceBlueprintAt(
+        bp: DeployableBlueprint,
+        normX: Float,
+        normY: Float
+    ): Boolean {
+        val state = _uiState.value
+        val sector = state.activeSector ?: return false
+        _uiState.update { it.copy(selectedBlueprint = bp, touchActionMode = AndroidTouchActionMode.BUILD_OR_INSPECT) }
         if (bp == DeployableBlueprint.ORBITAL_AIRSTRIKE) {
             if (state.scrap < bp.flatCostScrap || state.fuel < bp.costFuel) {
                 postAlert("NEED ${bp.flatCostScrap} SCRAP & ${bp.costFuel} FUEL FOR AIRSTRIKE")

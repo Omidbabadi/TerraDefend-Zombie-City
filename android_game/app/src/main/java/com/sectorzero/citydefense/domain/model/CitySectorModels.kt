@@ -172,7 +172,7 @@ data class CitySector(
     val city: String,
     val centerLat: Double,
     val centerLng: Double,
-    val zoom: Double = 13.4,
+    val zoom: Double = 15.0,
     val halfSpanLat: Double = DEFAULT_HALF_SPAN_LAT,
     val cachedTimestampMs: Long? = null,
     val tilePackageSizeKb: Int = 6420,
@@ -261,7 +261,7 @@ data class CityScreenBounds(
 data class WorldCamera(
     val centerLat: Double,
     val centerLng: Double,
-    val zoom: Double = 13.4
+    val zoom: Double = 15.0
 ) {
     companion object {
         // Zoom 10.6 shows the entire metropolitan city; 17.8 zooms down to street junctions

@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +76,7 @@ import com.sectorzero.citydefense.domain.usecase.FogOfWarEngine
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBlueprintArt
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameViewModel
+import com.sectorzero.citydefense.presentation.viewmodel.DragPlacementPreview
 import kotlin.math.roundToInt
 
 private val SectorZeroDarkScheme = darkColorScheme(
@@ -88,6 +91,7 @@ private val SectorZeroDarkScheme = darkColorScheme(
 private fun TacticalMinimap(
     state: AndroidGameUiState,
     cityBounds: CityScreenBounds?,
+    viewportSize: IntSize,
     onJumpToWorld: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -168,17 +172,17 @@ private fun TacticalMinimap(
                 }
             }
 
-            if (cityBounds != null && cityBounds.isValid) {
+            if (cityBounds != null && cityBounds.isValid && viewportSize.width > 0 && viewportSize.height > 0) {
                 val (vLeft, vTop) = cityBounds.screenToWorld(0f, 0f)
                 val (vRight, vBottom) = cityBounds.screenToWorld(
-                    cityBounds.widthPx.coerceAtLeast(1f),
-                    cityBounds.heightPx.coerceAtLeast(1f)
+                    viewportSize.width.toFloat(),
+                    viewportSize.height.toFloat()
                 )
                 val cl = vLeft.coerceIn(0f, 1f) * mw
                 val ct = vTop.coerceIn(0f, 1f) * mh
                 val cr = vRight.coerceIn(0f, 1f) * mw
                 val cb = vBottom.coerceIn(0f, 1f) * mh
-                if (cr > cl + 4f && cb > ct + 4f) {
+                if (cr > cl + 2f && cb > ct + 2f) {
                     drawRect(color = Color(0xCCFFFFFF), topLeft = Offset(cl, ct), size = Size(cr - cl, cb - ct), style = Stroke(width = 1.2f))
                 }
             }
@@ -192,12 +196,34 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
     val state by viewModel.uiState.collectAsState()
     val tileDiagnostics by viewModel.mapTileEngine.diagnostics.collectAsState()
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val dragFingerLiftPx = remember(density) { with(density) { 46.dp.toPx() } }
+    val dockCancelMarginPx = remember(density) { with(density) { 64.dp.toPx() } }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var cityBounds by remember { mutableStateOf<CityScreenBounds?>(null) }
+    var draggingBlueprint by remember { mutableStateOf<DeployableBlueprint?>(null) }
+    var dragPreview by remember { mutableStateOf<DragPlacementPreview?>(null) }
+    var lastDragScreenPos by remember { mutableStateOf<Offset?>(null) }
     var armoryTabIndex by remember { mutableIntStateOf(0) }
     var isDockExpanded by remember { mutableStateOf(true) }
 
+    fun updateDragGhost(bp: DeployableBlueprint, rawScreenPos: Offset) {
+        val liftedPos = Offset(rawScreenPos.x, rawScreenPos.y - dragFingerLiftPx)
+        lastDragScreenPos = liftedPos
+        val bounds = cityBounds
+        if (bounds != null && bounds.isValid) {
+            val (nx, ny) = bounds.screenToWorld(liftedPos.x, liftedPos.y)
+            dragPreview = viewModel.previewBlueprintPlacement(bp, nx, ny)
+        }
+    }
+
     MaterialTheme(colorScheme = SectorZeroDarkScheme) {
-        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF070C15))) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF070C15))
+                .onSizeChanged { rootSize = it }
+        ) {
             // 1. Live Whole-City Native Compose Map Layer
             SatelliteMapComposable(
                 sector = state.activeSector,
@@ -212,6 +238,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
             TacticalBattleCanvas(
                 state = state,
                 cityBounds = cityBounds,
+                dragPreview = dragPreview,
                 onSingleTap = { nx, ny, bw, bh ->
                     if (state.phase == GameScreenPhase.PLAYING) {
                         val acted = viewModel.onCanvasSingleTap(nx, ny, bw, bh)
@@ -554,6 +581,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             TacticalMinimap(
                                 state = state,
                                 cityBounds = cityBounds,
+                                viewportSize = rootSize,
                                 onJumpToWorld = { nx, ny -> viewModel.jumpCameraToWorldPoint(nx, ny) }
                             )
                         }
@@ -892,7 +920,37 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                                         blueprint = bp,
                                                         selected = state.selectedBlueprint == bp,
                                                         canAfford = canAfford,
-                                                        onClick = { viewModel.selectBlueprint(bp) }
+                                                        onClick = { viewModel.selectBlueprint(bp) },
+                                                        onDragStart = { draggedBp, screenPos ->
+                                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            draggingBlueprint = draggedBp
+                                                            updateDragGhost(draggedBp, screenPos)
+                                                        },
+                                                        onDragMove = { screenPos ->
+                                                            val activeBp = draggingBlueprint ?: bp
+                                                            updateDragGhost(activeBp, screenPos)
+                                                        },
+                                                        onDragEnd = {
+                                                            val activeBp = draggingBlueprint
+                                                            val preview = dragPreview
+                                                            val dropPos = lastDragScreenPos
+                                                            val droppedAboveDock = dropPos != null &&
+                                                                (rootSize.height <= 0 || dropPos.y < rootSize.height - dockCancelMarginPx)
+                                                            if (activeBp != null && preview != null && droppedAboveDock) {
+                                                                val placed = viewModel.tryPlaceBlueprintAt(activeBp, preview.normX, preview.normY)
+                                                                if (placed) {
+                                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                }
+                                                            }
+                                                            draggingBlueprint = null
+                                                            dragPreview = null
+                                                            lastDragScreenPos = null
+                                                        },
+                                                        onDragCancel = {
+                                                            draggingBlueprint = null
+                                                            dragPreview = null
+                                                            lastDragScreenPos = null
+                                                        }
                                                     )
                                                 }
                                         }

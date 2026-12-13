@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -25,12 +32,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBlueprintArt
@@ -233,9 +244,19 @@ fun BlueprintBuildCard(
     blueprint: DeployableBlueprint,
     selected: Boolean,
     canAfford: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDragStart: ((DeployableBlueprint, Offset) -> Unit)? = null,
+    onDragMove: ((Offset) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null
 ) {
     val shape = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp)
+    var cardRootPos by remember { mutableStateOf(Offset.Zero) }
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragMove by rememberUpdatedState(onDragMove)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
     val accent = when (blueprint) {
         DeployableBlueprint.ROAD_BARRICADE -> Color(0xFFFACC15)
         DeployableBlueprint.ROAD_MINEFIELD -> Color(0xFFF97316)
@@ -276,7 +297,51 @@ fun BlueprintBuildCard(
                 shape
             )
             .alpha(if (canAfford || selected) 1f else 0.52f)
-            .clickable(onClick = onClick)
+            .onGloballyPositioned { coords ->
+                cardRootPos = coords.positionInRoot()
+            }
+            .pointerInput(blueprint) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    val downTime = System.currentTimeMillis()
+                    var dragging = false
+                    var yieldedToScroll = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            if (dragging) {
+                                latestOnDragEnd?.invoke()
+                            } else if (!yieldedToScroll) {
+                                latestOnClick()
+                            }
+                            break
+                        }
+
+                        val dx = change.position.x - downPos.x
+                        val dy = change.position.y - downPos.y
+                        val heldMs = System.currentTimeMillis() - downTime
+
+                        if (!dragging && !yieldedToScroll) {
+                            if (abs(dx) > 14f && abs(dx) > abs(dy) * 1.15f && heldMs < 180L) {
+                                yieldedToScroll = true
+                            } else if ((dy < -10f && abs(dy) >= abs(dx) * 0.75f) || (heldMs >= 180L && (abs(dx) > 8f || abs(dy) > 8f))) {
+                                dragging = true
+                                change.consume()
+                                latestOnDragStart?.invoke(blueprint, cardRootPos + change.position)
+                            }
+                        } else if (dragging) {
+                            change.consume()
+                            latestOnDragMove?.invoke(cardRootPos + change.position)
+                        }
+                    }
+                    if (dragging) {
+                        // Ensure cleanup if coroutine cancels
+                    }
+                }
+            }
             .padding(horizontal = 3.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

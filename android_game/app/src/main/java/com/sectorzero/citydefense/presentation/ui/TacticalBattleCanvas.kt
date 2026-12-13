@@ -43,11 +43,13 @@ import com.sectorzero.citydefense.domain.usecase.FogOfWarEngine
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBuildingEntity
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawMapEvent
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawMilitaryUnit
+import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawPlacementGhost
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawPrimaryHqCitadel
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawResourceNode
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawZombieEntity
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawZombieHive
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
+import com.sectorzero.citydefense.presentation.viewmodel.DragPlacementPreview
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -82,6 +84,7 @@ fun buildFogOverlayBitmap(fogGrid: ByteArray): ImageBitmap {
 fun TacticalBattleCanvas(
     state: AndroidGameUiState,
     cityBounds: CityScreenBounds?,
+    dragPreview: DragPlacementPreview? = null,
     onSingleTap: (normX: Float, normY: Float, worldWidthPx: Float, worldHeightPx: Float) -> Unit,
     onLongPressMoveUnits: (normX: Float, normY: Float) -> Unit,
     onBoxSelectUnits: (minX: Float, minY: Float, maxX: Float, maxY: Float) -> Unit,
@@ -196,8 +199,8 @@ fun TacticalBattleCanvas(
         }
         val bw = bounds.widthPx
         val bh = bounds.heightPx
-        val camZoom = (state.camera?.zoom ?: 13.4).toFloat()
-        val scaleRef = (0.72f + (camZoom - 11.0f) * 0.14f).coerceIn(0.68f, 1.80f)
+        val camZoom = (state.camera?.zoom ?: 15.0).toFloat()
+        val scaleRef = (0.58f + (camZoom - 10.6f) * 0.115f).coerceIn(0.58f, 1.48f)
         val fogEnabled = state.phase != GameScreenPhase.TITLE
 
         val shakeMag = state.screenShake.coerceIn(0f, 1f) * 9f * scaleRef
@@ -488,6 +491,30 @@ fun TacticalBattleCanvas(
                 popupPaint.color = Color(pop.colorArgb).copy(alpha = alpha).toArgb()
                 nativeCanvas.drawText(pop.text, px, py - 14f * scaleRef - 24f * scaleRef * t, popupPaint)
             }
+        }
+        // 9.5. Live Drag-to-Place Blueprint Ghost Preview (green=valid, red=blocked + status label)
+        if (dragPreview != null) {
+            val (gx, gy) = bounds.worldToScreen(dragPreview.normX, dragPreview.normY)
+            val rangeNorm = when {
+                dragPreview.blueprint == DeployableBlueprint.ORBITAL_AIRSTRIKE -> dragPreview.blueprint.splashRadiusNorm
+                dragPreview.blueprint.baseRangePx > 0f -> dragPreview.blueprint.baseRangePx / 1000f
+                else -> 0f
+            }
+            val rangePx = if (rangeNorm > 0f) bounds.worldDistanceToPx(rangeNorm) else 0f
+            drawPlacementGhost(
+                blueprint = dragPreview.blueprint,
+                gx = gx,
+                gy = gy,
+                scale = scaleRef,
+                roadAngleRad = dragPreview.roadAngleRad,
+                valid = dragPreview.valid,
+                rangePx = rangePx,
+                animTimeSec = animTimeSec
+            )
+            val nativeCanvas = drawContext.canvas.nativeCanvas
+            popupPaint.textSize = 11f * density
+            popupPaint.color = (if (dragPreview.valid) Color(0xFF4ADE80) else Color(0xFFF87171)).toArgb()
+            nativeCanvas.drawText(dragPreview.reason, gx, gy - 26f * scaleRef, popupPaint)
         }
         }
 

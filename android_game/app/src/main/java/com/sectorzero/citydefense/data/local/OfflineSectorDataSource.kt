@@ -40,7 +40,7 @@ class OfflineSectorDataSource(private val context: Context) {
     private val nodeGenerator = RoadNetworkPathfinder()
     private val presetSectors: List<CitySector> = loadPresetSatelliteCities().map { s ->
         s.copy(
-            zoom = 13.4,
+            zoom = 15.0,
             resourceNodes = nodeGenerator.generateResourceNodesForSector(s.id, s.roads),
             districts = nodeGenerator.generateDistrictsForSector(s.id, s.roads)
         )
@@ -298,7 +298,7 @@ class OfflineSectorDataSource(private val context: Context) {
             city = countryOrRegion,
             centerLat = centerLat,
             centerLng = centerLng,
-            zoom = 13.4,
+            zoom = 15.0,
             halfSpanLat = halfSpanLat,
             cachedTimestampMs = System.currentTimeMillis(),
             tilePackageSizeKb = 5240,

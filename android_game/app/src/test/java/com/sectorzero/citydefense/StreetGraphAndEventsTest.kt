@@ -146,6 +146,36 @@ class StreetGraphAndEventsTest {
         assertTrue(checkpointOnRoad.valid)
         assertEquals(0.50f, checkpointOnRoad.snappedX ?: -1f, 0.005f)
         assertTrue(checkpointOnRoad.snappedAngleRad != null)
+
+        // Compact whole-city spacing allows side-by-side turrets (0.020 apart) while blocking true overlap (0.008)
+        val existingTurret = DefenseBuilding(
+            id = 55L,
+            blueprint = DeployableBlueprint.ROTARY_TURRET,
+            normX = 0.42f,
+            normY = 0.30f,
+            buildProgress = 1f
+        )
+        val sideBySide = roadPathfinder.validateOffRoadBuildingPlacement(
+            normX = 0.44f,
+            normY = 0.30f,
+            blueprint = DeployableBlueprint.ROTARY_TURRET,
+            sector = gridSector,
+            buildings = listOf(existingTurret),
+            units = emptyList(),
+            maxBuildingSlots = 8
+        )
+        assertTrue("Expected compact side-by-side placement to succeed: ${sideBySide.reason}", sideBySide.valid)
+
+        val overlapped = roadPathfinder.validateOffRoadBuildingPlacement(
+            normX = 0.428f,
+            normY = 0.30f,
+            blueprint = DeployableBlueprint.ROTARY_TURRET,
+            sector = gridSector,
+            buildings = listOf(existingTurret),
+            units = emptyList(),
+            maxBuildingSlots = 8
+        )
+        assertFalse(overlapped.valid)
     }
 
     @Test

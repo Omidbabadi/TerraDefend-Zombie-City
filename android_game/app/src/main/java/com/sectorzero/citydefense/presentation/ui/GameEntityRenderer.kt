@@ -47,7 +47,7 @@ object GameEntityRenderer {
         hpRatio: Float,
         animTimeSec: Float
     ) {
-        val r = 24f * scale
+        val r = 20f * scale
         // Ground shadow
         drawCircle(
             color = Color(0x88020617),
@@ -139,12 +139,12 @@ object GameEntityRenderer {
         animTimeSec: Float
     ) {
         val baseRadius = when (b.blueprint) {
-            DeployableBlueprint.ROAD_MINEFIELD -> 11.5f
-            DeployableBlueprint.ROAD_BARRICADE -> 13f
-            DeployableBlueprint.ROAD_CHECKPOINT -> 14.5f
-            DeployableBlueprint.FORWARD_HQ_BASE, DeployableBlueprint.HEAVY_FORTRESS -> 19f
-            DeployableBlueprint.VEHICLE_FACTORY, DeployableBlueprint.INFANTRY_BARRACKS -> 17f
-            else -> 15f
+            DeployableBlueprint.ROAD_MINEFIELD -> 10f
+            DeployableBlueprint.ROAD_BARRICADE -> 11f
+            DeployableBlueprint.ROAD_CHECKPOINT -> 12.5f
+            DeployableBlueprint.FORWARD_HQ_BASE, DeployableBlueprint.HEAVY_FORTRESS -> 16f
+            DeployableBlueprint.VEHICLE_FACTORY, DeployableBlueprint.INFANTRY_BARRACKS -> 14.5f
+            else -> 12.5f
         } * scale
 
         // Selection glow ring
@@ -1327,6 +1327,52 @@ object GameEntityRenderer {
                 cap = StrokeCap.Round
             )
         }
+    }
+
+    // ==================== LIVE DRAG-TO-PLACE GHOST PREVIEW ====================
+
+    fun DrawScope.drawPlacementGhost(
+        blueprint: DeployableBlueprint,
+        gx: Float,
+        gy: Float,
+        scale: Float,
+        roadAngleRad: Float,
+        valid: Boolean,
+        rangePx: Float,
+        animTimeSec: Float
+    ) {
+        val baseRadius = when (blueprint) {
+            DeployableBlueprint.ROAD_MINEFIELD -> 10f
+            DeployableBlueprint.ROAD_BARRICADE -> 11f
+            DeployableBlueprint.ROAD_CHECKPOINT -> 12.5f
+            DeployableBlueprint.FORWARD_HQ_BASE, DeployableBlueprint.HEAVY_FORTRESS -> 16f
+            DeployableBlueprint.VEHICLE_FACTORY, DeployableBlueprint.INFANTRY_BARRACKS -> 14.5f
+            else -> 12.5f
+        } * scale
+        val tint = if (valid) Color(0xFF22C55E) else Color(0xFFEF4444)
+        val pulse = 0.85f + 0.15f * sin(animTimeSec * 6f)
+
+        // Show weapon / airstrike / zone reach ring while dragging
+        if (rangePx > 8f) {
+            drawCircle(color = tint.copy(alpha = 0.14f), radius = rangePx, center = Offset(gx, gy))
+            drawCircle(color = tint.copy(alpha = 0.72f), radius = rangePx, center = Offset(gx, gy), style = Stroke(width = 1.8f))
+        }
+
+        // Footprint validity halo
+        drawCircle(color = tint.copy(alpha = 0.28f), radius = baseRadius * 1.48f * pulse, center = Offset(gx, gy))
+        drawCircle(color = tint, radius = baseRadius * 1.48f, center = Offset(gx, gy), style = Stroke(width = 2.4f * scale))
+
+        // Crisp ghost structure preview aligned to road if blockage
+        drawBlueprintArt(
+            blueprint = blueprint,
+            cx = gx,
+            cy = gy,
+            radius = baseRadius,
+            turretAngleRad = -0.55f,
+            roadAngleRad = if (blueprint.requiresRoadPlacement) roadAngleRad else null,
+            animTimeSec = animTimeSec,
+            isOperational = valid
+        )
     }
 
     // ==================== HELPERS ====================
