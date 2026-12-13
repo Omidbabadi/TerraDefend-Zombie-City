@@ -84,14 +84,14 @@ private fun TacticalMinimap(
     onJumpToWorld: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = CutCornerShape(8.dp)
+    val shape = CutCornerShape(6.dp)
     Box(
         modifier = modifier
-            .size(84.dp)
+            .size(64.dp)
             .clip(shape)
-            .background(Color(0xEB070C15))
-            .border(BorderStroke(1.4.dp, Color(0xFF3B4E6B)), shape)
-            .padding(4.dp)
+            .background(Color(0xE0070C15))
+            .border(BorderStroke(1.2.dp, Color(0xFF3B4E6B)), shape)
+            .padding(3.dp)
     ) {
         Canvas(
             modifier = Modifier
@@ -163,6 +163,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
     val haptics = LocalHapticFeedback.current
     var cityBounds by remember { mutableStateOf<CityScreenBounds?>(null) }
     var armoryTabIndex by remember { mutableIntStateOf(0) }
+    var isDockExpanded by remember { mutableStateOf(true) }
 
     MaterialTheme(colorScheme = SectorZeroDarkScheme) {
         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF070C15))) {
@@ -366,141 +367,128 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                     }
                 }
             } else {
-                // ==================== 4. LANDSCAPE RTS BATTLEFIELD HUD ====================
-                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                // ==================== 4. SLIM ZERO-OVERLAP LANDSCAPE RTS HUD ====================
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 5.dp)) {
 
-                    // TOP-LEFT: Compact Beveled Resource & Wave Telemetry Bar
+                    // TOP-LEFT: Single-Row Ultra-Slim Telemetry Bar (~26dp tall — leaves battlefield open!)
                     MilitaryHudPanel(
-                        cutSize = 8.dp,
+                        cutSize = 5.dp,
                         borderColor = if (state.powerGrid.isLowPower) TacticalPalette.AccentRed else TacticalPalette.BorderSteel,
                         modifier = Modifier.align(Alignment.TopStart)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "HQ ${state.primaryHqHp.roundToInt()}",
-                                    color = TacticalPalette.AccentEmerald,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    text = "${state.liberatedDistrictCount}/${state.totalDistrictCount} DIST (${state.playerControlPercent}%)",
-                                    color = Color(0xFF34D399),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                val isNight = state.dayNight.phase == DayNightPhase.NIGHT
-                                Text(
-                                    text = "${state.dayNight.phase.label} D${state.dayNight.dayNumber} ${state.dayNight.secondsRemaining}s",
-                                    color = if (isNight) Color(0xFFFB7185) else TacticalPalette.AccentYellow,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text(
-                                    text = if (state.breathingSecondsRemaining > 0) {
-                                        "W${state.waveNumber} (${state.breathingSecondsRemaining}s)"
-                                    } else {
-                                        "W${state.waveNumber} · ${state.zombies.size}Z"
-                                    },
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ResourceTelemetryChip(
-                                    kind = ResourceIconKind.SCRAP,
-                                    valueText = "${state.scrap}",
-                                    rateText = "+${state.scrapPerSec.roundToInt()}/s"
-                                )
-                                ResourceTelemetryChip(
-                                    kind = ResourceIconKind.FUEL,
-                                    valueText = "${state.fuel}",
-                                    rateText = "+${"%.1f".format(state.fuelPerSec)}"
-                                )
-                                ResourceTelemetryChip(
-                                    kind = ResourceIconKind.POWER,
-                                    valueText = "${state.powerGrid.consumed}/${state.powerGrid.produced}",
-                                    rateText = if (state.powerGrid.isLowPower) "LOW!" else null,
-                                    alertRed = state.powerGrid.isLowPower
-                                )
-                                ResourceTelemetryChip(
-                                    kind = ResourceIconKind.SUPPLY,
-                                    valueText = "${state.unitSupplyUsed}/${state.unitSupplyCap}"
-                                )
-                                ResourceTelemetryChip(
-                                    kind = ResourceIconKind.GEMS,
-                                    valueText = "${state.wallet.gems}"
-                                )
-                            }
-                        }
-                    }
-
-                    // TOP-CENTER: Military Toast Alert Banner
-                    state.bannerAlert?.let { alert ->
-                        MilitaryHudPanel(
-                            cutSize = 6.dp,
-                            borderColor = TacticalPalette.AccentAmber,
+                        Row(
                             modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 48.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = alert,
-                                color = Color(0xFFFDE68A),
-                                fontSize = 10.sp,
+                                text = "HQ ${state.primaryHqHp.roundToInt()}",
+                                color = TacticalPalette.AccentEmerald,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = "${state.liberatedDistrictCount}/${state.totalDistrictCount}D",
+                                color = Color(0xFF34D399),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            val isNight = state.dayNight.phase == DayNightPhase.NIGHT
+                            Text(
+                                text = "${if (isNight) "NIGHT" else "DAY"}${state.dayNight.dayNumber} ${state.dayNight.secondsRemaining}s",
+                                color = if (isNight) Color(0xFFFB7185) else TacticalPalette.AccentYellow,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = if (state.breathingSecondsRemaining > 0) "W${state.waveNumber} ${state.breathingSecondsRemaining}s" else "W${state.waveNumber}·${state.zombies.size}Z",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            ResourceTelemetryChip(
+                                kind = ResourceIconKind.SCRAP,
+                                valueText = "${state.scrap}",
+                                rateText = "+${state.scrapPerSec.roundToInt()}"
+                            )
+                            ResourceTelemetryChip(
+                                kind = ResourceIconKind.FUEL,
+                                valueText = "${state.fuel}"
+                            )
+                            ResourceTelemetryChip(
+                                kind = ResourceIconKind.POWER,
+                                valueText = "${state.powerGrid.consumed}/${state.powerGrid.produced}",
+                                alertRed = state.powerGrid.isLowPower
+                            )
+                            ResourceTelemetryChip(
+                                kind = ResourceIconKind.SUPPLY,
+                                valueText = "${state.unitSupplyUsed}/${state.unitSupplyCap}"
                             )
                         }
                     }
 
-                    // TOP-RIGHT: Quick Utility Bar + Tactical Minimap + Floating Right Inspector
+                    // TOP-CENTER: Compact Toast Banner (strictly below the 26dp top strip)
+                    state.bannerAlert?.let { alert ->
+                        MilitaryHudPanel(
+                            cutSize = 5.dp,
+                            borderColor = TacticalPalette.AccentAmber,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 30.dp)
+                        ) {
+                            Text(
+                                text = alert,
+                                color = Color(0xFFFDE68A),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    // TOP-RIGHT: Slim Utility Strip + 64dp Minimap + Compact Right Inspector
                     Column(
                         modifier = Modifier.align(Alignment.TopEnd),
                         horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TacticalGameButton(
                                 label = state.mapTileStyle.shortLabel,
                                 accentColor = Color(0xFF38BDF8),
+                                compact = true,
                                 onClick = { viewModel.cycleMapTileStyle() }
                             )
                             TacticalGameButton(
                                 label = if (state.isSoundMuted) "MUTE" else "SFX",
                                 accentColor = if (state.isSoundMuted) Color(0xFF94A3B8) else TacticalPalette.AccentEmerald,
+                                compact = true,
                                 onClick = { viewModel.toggleSoundMuted() }
                             )
                             TacticalGameButton(
                                 label = "HQ",
                                 accentColor = TacticalPalette.AccentEmerald,
+                                compact = true,
                                 onClick = { viewModel.recenterCameraOnHq() }
                             )
                             TacticalGameButton(
                                 label = if (state.showMinimap) "MAP" else "MAP+",
                                 accentColor = Color(0xFFCBD5E1),
                                 selected = state.showMinimap,
+                                compact = true,
                                 onClick = { viewModel.toggleMinimap() }
                             )
                             TacticalGameButton(
                                 label = "MENU",
                                 accentColor = TacticalPalette.AccentAmber,
+                                compact = true,
                                 onClick = { viewModel.togglePause() }
                             )
                         }
@@ -513,24 +501,18 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             )
                         }
 
-                        // Compact Right-Edge Building Inspector (leaves center battlefield 100% open!)
+                        // Compact Right-Edge Building Inspector (150dp wide)
                         state.selectedBuilding?.let { b ->
                             val repairCost = viewModel.getSelectedBuildingRepairCost()
                             val salvageRefund = (b.blueprint.flatCostScrap * 0.6f * b.level).roundToInt()
-                            val pwrDelta = b.effectivePowerDelta()
-                            val pwrText = when {
-                                pwrDelta > 0 -> "+$pwrDelta PWR"
-                                pwrDelta < 0 -> "$pwrDelta PWR"
-                                else -> "0 PWR"
-                            }
                             MilitaryHudPanel(
-                                cutSize = 8.dp,
+                                cutSize = 6.dp,
                                 borderColor = Color(0xFF38BDF8),
-                                modifier = Modifier.width(178.dp)
+                                modifier = Modifier.width(152.dp)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -539,40 +521,41 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            Canvas(modifier = Modifier.size(24.dp)) {
+                                            Canvas(modifier = Modifier.size(18.dp)) {
                                                 drawBlueprintArt(b.blueprint, size.width * 0.5f, size.height * 0.5f, size.minDimension * 0.36f)
                                             }
                                             Column {
                                                 Text(
                                                     text = b.blueprint.displayName,
                                                     color = Color.White,
-                                                    fontSize = 10.sp,
+                                                    fontSize = 9.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1
                                                 )
                                                 Text(
-                                                    text = "LV.${b.level}/5 · ${b.hp.roundToInt()}/${b.maxHp.roundToInt()} · $pwrText",
+                                                    text = "LV.${b.level} · HP ${b.hp.roundToInt()}/${b.maxHp.roundToInt()}",
                                                     color = TacticalPalette.TextMuted,
-                                                    fontSize = 8.5.sp,
+                                                    fontSize = 8.sp,
                                                     fontFamily = FontFamily.Monospace
                                                 )
                                             }
                                         }
                                         IconButton(
                                             onClick = { viewModel.deselectBuilding() },
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(18.dp)
                                         ) {
                                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
                                         }
                                     }
 
                                     TacticalGameButton(
-                                        label = if (b.level < 5) "UPGRADE · ${b.upgradeCostScrap}S" else "MAX LEVEL",
+                                        label = if (b.level < 5) "UPG ${b.upgradeCostScrap}S" else "MAX LVL",
                                         accentColor = TacticalPalette.AccentAmber,
                                         solidFill = b.level < 5 && state.scrap >= b.upgradeCostScrap,
                                         enabled = b.level < 5 && state.scrap >= b.upgradeCostScrap,
+                                        compact = true,
                                         onClick = {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             viewModel.upgradeSelectedBuilding()
@@ -581,13 +564,14 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         if (repairCost > 0) {
                                             TacticalGameButton(
                                                 label = "FIX ${repairCost}S",
                                                 accentColor = Color(0xFF38BDF8),
                                                 enabled = state.scrap >= repairCost,
+                                                compact = true,
                                                 onClick = { viewModel.repairSelectedBuilding() },
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -595,6 +579,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                         TacticalGameButton(
                                             label = "SELL +${salvageRefund}S",
                                             accentColor = TacticalPalette.AccentRed,
+                                            compact = true,
                                             onClick = { viewModel.salvageSelectedBuilding() },
                                             modifier = Modifier.weight(1f)
                                         )
@@ -604,12 +589,12 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         }
                     }
 
-                    // LEFT-EDGE VERTICAL TACTICAL RAIL (Left-Thumb Controls in Landscape)
+                    // LEFT-EDGE COMPACT RAIL: Strictly bounded between top bar (32dp) & bottom dock (56dp) -> ZERO OVERLAP!
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(top = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(top = 32.dp, bottom = 56.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         val baseBuildingsCount = state.buildings.count { !it.blueprint.requiresRoadPlacement }
                         TacticalGameButton(
@@ -617,142 +602,169 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             subLabel = "$baseBuildingsCount/${state.maxBuildingSlots}",
                             accentColor = Color(0xFF38BDF8),
                             selected = state.touchActionMode == AndroidTouchActionMode.BUILD_OR_INSPECT,
+                            compact = true,
                             onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.BUILD_OR_INSPECT) },
-                            modifier = Modifier.width(74.dp)
+                            modifier = Modifier.width(56.dp)
                         )
                         TacticalGameButton(
                             label = "MOVE",
-                            subLabel = "${state.units.size} UNITS",
+                            subLabel = "${state.units.size}",
                             accentColor = TacticalPalette.AccentEmerald,
                             selected = state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
+                            compact = true,
                             onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) },
-                            modifier = Modifier.width(74.dp)
+                            modifier = Modifier.width(56.dp)
                         )
                         TacticalGameButton(
-                            label = state.squadStance.shortLabel,
-                            subLabel = "STANCE",
+                            label = if (state.squadStance == SquadStance.ATTACK_MOVE) "ADV" else "HOLD",
                             accentColor = if (state.squadStance == SquadStance.ATTACK_MOVE) TacticalPalette.AccentEmerald else TacticalPalette.AccentAmber,
+                            compact = true,
                             onClick = { viewModel.toggleSquadStance() },
-                            modifier = Modifier.width(74.dp)
+                            modifier = Modifier.width(56.dp)
                         )
                         if (state.liberatedDistrictCount < state.totalDistrictCount) {
                             TacticalGameButton(
                                 label = "RAID",
-                                subLabel = "HIVE",
                                 accentColor = TacticalPalette.AccentRed,
                                 solidFill = state.units.isNotEmpty(),
                                 enabled = state.units.isNotEmpty(),
+                                compact = true,
                                 onClick = {
                                     if (viewModel.raidNearestHive()) {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
                                 },
-                                modifier = Modifier.width(74.dp)
+                                modifier = Modifier.width(56.dp)
                             )
                         }
                         TacticalGameButton(
-                            label = "WAVE",
-                            subLabel = "+25S",
+                            label = "W+25",
                             accentColor = TacticalPalette.AccentAmber,
+                            compact = true,
                             onClick = { viewModel.callWaveEarly() },
-                            modifier = Modifier.width(74.dp)
+                            modifier = Modifier.width(56.dp)
                         )
                     }
 
-                    // BOTTOM-CENTER: Compact Landscape RTS Command Dock with Illustrated Cards
-                    MilitaryHudPanel(
-                        cutSize = 10.dp,
-                        borderColor = TacticalPalette.BorderSteel,
+                    // BOTTOM-CENTER: Ultra-Slim Collapsible RTS Command Dock (~52dp when open, ~24dp when hidden!)
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(start = 82.dp, end = 12.dp)
+                            .padding(start = 62.dp, end = 6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Vertical 2x2 Category Tabs on Left Side of Dock
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TacticalGameButton(
-                                        label = "DEF",
-                                        accentColor = Color(0xFF38BDF8),
-                                        selected = state.activeDockTab == DockTabCategory.DEFENSIVE,
-                                        onClick = { viewModel.selectDockTab(DockTabCategory.DEFENSIVE) },
-                                        modifier = Modifier.width(54.dp)
-                                    )
-                                    TacticalGameButton(
-                                        label = "BASE",
-                                        accentColor = TacticalPalette.AccentAmber,
-                                        selected = state.activeDockTab == DockTabCategory.ECONOMY,
-                                        onClick = { viewModel.selectDockTab(DockTabCategory.ECONOMY) },
-                                        modifier = Modifier.width(54.dp)
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TacticalGameButton(
-                                        label = "MIL",
-                                        accentColor = Color(0xFF818CF8),
-                                        selected = state.activeDockTab == DockTabCategory.MILITARY,
-                                        onClick = { viewModel.selectDockTab(DockTabCategory.MILITARY) },
-                                        modifier = Modifier.width(54.dp)
-                                    )
-                                    TacticalGameButton(
-                                        label = "ARMY",
-                                        accentColor = TacticalPalette.AccentEmerald,
-                                        selected = state.activeDockTab == DockTabCategory.UNITS,
-                                        onClick = { viewModel.selectDockTab(DockTabCategory.UNITS) },
-                                        modifier = Modifier.width(54.dp)
-                                    )
-                                }
-                            }
-
-                            // Scrollable Illustrated Sprite Cards
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        if (!isDockExpanded) {
+                            TacticalGameButton(
+                                label = "▲ BUILD / ARMY DOCK",
+                                accentColor = TacticalPalette.AccentAmber,
+                                compact = true,
+                                onClick = { isDockExpanded = true }
+                            )
+                        } else {
+                            MilitaryHudPanel(
+                                cutSize = 7.dp,
+                                borderColor = TacticalPalette.BorderSteel
                             ) {
-                                if (state.activeDockTab == DockTabCategory.UNITS) {
-                                    TrainableUnitType.entries.forEach { unitType ->
-                                        val hasProducer = state.buildings.any {
-                                            it.blueprint == unitType.requiredBuilding && it.buildProgress >= 1f
-                                        }
-                                        val techOk = !unitType.requiresTechLab || state.hasTechLab
-                                        val unlocked = hasProducer && techOk
-                                        val hasSupply = state.unitSupplyUsed + unitType.supplyCost <= state.unitSupplyCap
-                                        val canAfford = state.scrap >= unitType.costScrap && state.fuel >= unitType.costFuel
-                                        val lockReason = when {
-                                            !hasProducer -> "NEED ${unitType.requiredBuilding.displayName.substringBefore(" ").uppercase()}"
-                                            !techOk -> "NEED TECH LAB"
-                                            !hasSupply -> "SUPPLY FULL"
-                                            else -> null
-                                        }
-                                        UnitTrainCard(
-                                            unitType = unitType,
-                                            unlocked = unlocked,
-                                            lockReason = lockReason,
-                                            canTrain = unlocked && hasSupply && canAfford,
-                                            onClick = {
-                                                if (viewModel.trainUnit(unitType)) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                }
-                                            }
-                                        )
-                                    }
-                                } else {
-                                    DeployableBlueprint.entries
-                                        .filter { it.tab == state.activeDockTab }
-                                        .forEach { bp ->
-                                            val canAfford = state.scrap >= bp.flatCostScrap && state.fuel >= bp.costFuel
-                                            BlueprintBuildCard(
-                                                blueprint = bp,
-                                                selected = state.selectedBlueprint == bp,
-                                                canAfford = canAfford,
-                                                onClick = { viewModel.selectBlueprint(bp) }
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    // Compact 2x2 Category Tabs
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            TacticalGameButton(
+                                                label = "DEF",
+                                                accentColor = Color(0xFF38BDF8),
+                                                selected = state.activeDockTab == DockTabCategory.DEFENSIVE,
+                                                compact = true,
+                                                onClick = { viewModel.selectDockTab(DockTabCategory.DEFENSIVE) },
+                                                modifier = Modifier.width(42.dp)
+                                            )
+                                            TacticalGameButton(
+                                                label = "BASE",
+                                                accentColor = TacticalPalette.AccentAmber,
+                                                selected = state.activeDockTab == DockTabCategory.ECONOMY,
+                                                compact = true,
+                                                onClick = { viewModel.selectDockTab(DockTabCategory.ECONOMY) },
+                                                modifier = Modifier.width(42.dp)
                                             )
                                         }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            TacticalGameButton(
+                                                label = "MIL",
+                                                accentColor = Color(0xFF818CF8),
+                                                selected = state.activeDockTab == DockTabCategory.MILITARY,
+                                                compact = true,
+                                                onClick = { viewModel.selectDockTab(DockTabCategory.MILITARY) },
+                                                modifier = Modifier.width(42.dp)
+                                            )
+                                            TacticalGameButton(
+                                                label = "ARMY",
+                                                accentColor = TacticalPalette.AccentEmerald,
+                                                selected = state.activeDockTab == DockTabCategory.UNITS,
+                                                compact = true,
+                                                onClick = { viewModel.selectDockTab(DockTabCategory.UNITS) },
+                                                modifier = Modifier.width(42.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // Scrollable Slim Illustrated Sprite Cards
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (state.activeDockTab == DockTabCategory.UNITS) {
+                                            TrainableUnitType.entries.forEach { unitType ->
+                                                val hasProducer = state.buildings.any {
+                                                    it.blueprint == unitType.requiredBuilding && it.buildProgress >= 1f
+                                                }
+                                                val techOk = !unitType.requiresTechLab || state.hasTechLab
+                                                val unlocked = hasProducer && techOk
+                                                val hasSupply = state.unitSupplyUsed + unitType.supplyCost <= state.unitSupplyCap
+                                                val canAfford = state.scrap >= unitType.costScrap && state.fuel >= unitType.costFuel
+                                                val lockReason = when {
+                                                    !hasProducer -> "NEED ${unitType.requiredBuilding.displayName.substringBefore(" ").uppercase()}"
+                                                    !techOk -> "TECH LAB"
+                                                    !hasSupply -> "SUP FULL"
+                                                    else -> null
+                                                }
+                                                UnitTrainCard(
+                                                    unitType = unitType,
+                                                    unlocked = unlocked,
+                                                    lockReason = lockReason,
+                                                    canTrain = unlocked && hasSupply && canAfford,
+                                                    onClick = {
+                                                        if (viewModel.trainUnit(unitType)) {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            DeployableBlueprint.entries
+                                                .filter { it.tab == state.activeDockTab }
+                                                .forEach { bp ->
+                                                    val canAfford = state.scrap >= bp.flatCostScrap && state.fuel >= bp.costFuel
+                                                    BlueprintBuildCard(
+                                                        blueprint = bp,
+                                                        selected = state.selectedBlueprint == bp,
+                                                        canAfford = canAfford,
+                                                        onClick = { viewModel.selectBlueprint(bp) }
+                                                    )
+                                                }
+                                        }
+                                    }
+
+                                    // 1-tap Dock Hide button for full-screen battle view
+                                    TacticalGameButton(
+                                        label = "▾",
+                                        accentColor = Color(0xFF94A3B8),
+                                        compact = true,
+                                        onClick = { isDockExpanded = false },
+                                        modifier = Modifier.width(26.dp)
+                                    )
                                 }
                             }
                         }

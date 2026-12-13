@@ -9,9 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,9 +35,9 @@ import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBluepri
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawUnitArt
 
 object TacticalPalette {
-    val BgDeep = Color(0xEB070C15)
-    val BgPlateTop = Color(0xF0172336)
-    val BgPlateBottom = Color(0xF50A111D)
+    val BgDeep = Color(0xE0070C15)
+    val BgPlateTop = Color(0xE6152033)
+    val BgPlateBottom = Color(0xEB09101C)
     val BorderSteel = Color(0xFF334763)
     val AccentAmber = Color(0xFFF59E0B)
     val AccentEmerald = Color(0xFF10B981)
@@ -57,7 +54,7 @@ object TacticalPalette {
 @Composable
 fun MilitaryHudPanel(
     modifier: Modifier = Modifier,
-    cutSize: Dp = 8.dp,
+    cutSize: Dp = 6.dp,
     borderColor: Color = TacticalPalette.BorderSteel,
     content: @Composable () -> Unit
 ) {
@@ -70,14 +67,14 @@ fun MilitaryHudPanel(
                     colors = listOf(TacticalPalette.BgPlateTop, TacticalPalette.BgPlateBottom)
                 )
             )
-            .border(BorderStroke(1.2.dp, borderColor), shape)
+            .border(BorderStroke(1.dp, borderColor), shape)
     ) {
         content()
     }
 }
 
 /**
- * Custom chamfered tactical game button (replaces generic Material chips & outlined buttons).
+ * Compact chamfered tactical game button sized for unobstructed landscape play.
  */
 @Composable
 fun TacticalGameButton(
@@ -88,14 +85,15 @@ fun TacticalGameButton(
     accentColor: Color = TacticalPalette.AccentAmber,
     selected: Boolean = false,
     enabled: Boolean = true,
-    solidFill: Boolean = false
+    solidFill: Boolean = false,
+    compact: Boolean = false
 ) {
-    val shape = CutCornerShape(topStart = 7.dp, bottomEnd = 7.dp, topEnd = 2.dp, bottomStart = 2.dp)
+    val shape = CutCornerShape(topStart = 5.dp, bottomEnd = 5.dp, topEnd = 2.dp, bottomStart = 2.dp)
     val bgBrush = when {
-        !enabled -> Brush.verticalGradient(listOf(Color(0xBB1E293B), Color(0xCC0F172A)))
+        !enabled -> Brush.verticalGradient(listOf(Color(0xB31E293B), Color(0xC20F172A)))
         solidFill -> Brush.verticalGradient(listOf(accentColor, accentColor.copy(alpha = 0.78f)))
-        selected -> Brush.verticalGradient(listOf(accentColor.copy(alpha = 0.34f), Color(0xEE0C1626)))
-        else -> Brush.verticalGradient(listOf(Color(0xEE182438), Color(0xF20B121F)))
+        selected -> Brush.verticalGradient(listOf(accentColor.copy(alpha = 0.34f), Color(0xE60C1626)))
+        else -> Brush.verticalGradient(listOf(Color(0xE0182438), Color(0xEB0B121F)))
     }
     val borderColor = when {
         !enabled -> Color(0xFF334155)
@@ -108,34 +106,38 @@ fun TacticalGameButton(
         selected -> Color.White
         else -> Color(0xFFE2E8F0)
     }
+    val padH = if (compact) 6.dp else 9.dp
+    val padV = if (compact) 3.dp else 5.dp
 
     Box(
         modifier = modifier
             .clip(shape)
             .background(bgBrush)
-            .border(BorderStroke(if (selected || solidFill) 1.5.dp else 1.dp, borderColor), shape)
+            .border(BorderStroke(if (selected || solidFill) 1.3.dp else 1.dp, borderColor), shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = padH, vertical = padV),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = label,
                 color = txtColor,
-                fontSize = 10.sp,
+                fontSize = if (compact) 8.5.sp else 9.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 10.sp
             )
             if (subLabel != null) {
                 Text(
                     text = subLabel,
                     color = if (solidFill) Color(0xFF0F172A) else accentColor,
-                    fontSize = 9.sp,
+                    fontSize = if (compact) 7.5.sp else 8.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                    maxLines = 1
+                    maxLines = 1,
+                    lineHeight = 9.sp
                 )
             }
         }
@@ -145,7 +147,7 @@ fun TacticalGameButton(
 enum class ResourceIconKind { SCRAP, FUEL, POWER, SUPPLY, GEMS }
 
 /**
- * Crisp military telemetry chip with custom drawn vector resource icon.
+ * Slim single-line resource telemetry chip with custom vector icon.
  */
 @Composable
 fun ResourceTelemetryChip(
@@ -165,29 +167,29 @@ fun ResourceTelemetryChip(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Canvas(modifier = Modifier.size(13.dp)) {
+        Canvas(modifier = Modifier.size(10.dp)) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
-            val r = size.minDimension * 0.42f
+            val r = size.minDimension * 0.44f
             when (kind) {
                 ResourceIconKind.SCRAP -> {
                     drawCircle(color = accent, radius = r, center = Offset(cx, cy))
                     drawCircle(color = Color(0xFF0A111D), radius = r * 0.42f, center = Offset(cx, cy))
                 }
                 ResourceIconKind.FUEL -> {
-                    drawCircle(color = accent, radius = r * 0.85f, center = Offset(cx, cy + r * 0.2f))
-                    drawLine(color = accent, start = Offset(cx, cy - r), end = Offset(cx, cy), strokeWidth = 3f, cap = StrokeCap.Round)
+                    drawCircle(color = accent, radius = r * 0.85f, center = Offset(cx, cy + r * 0.18f))
+                    drawLine(color = accent, start = Offset(cx, cy - r), end = Offset(cx, cy), strokeWidth = 2.4f, cap = StrokeCap.Round)
                 }
                 ResourceIconKind.POWER -> {
-                    drawLine(color = accent, start = Offset(cx + 2f, cy - r), end = Offset(cx - 2.5f, cy + 0.5f), strokeWidth = 2.4f, cap = StrokeCap.Round)
-                    drawLine(color = accent, start = Offset(cx - 2.5f, cy + 0.5f), end = Offset(cx + 2.5f, cy + 0.5f), strokeWidth = 2.4f, cap = StrokeCap.Round)
-                    drawLine(color = accent, start = Offset(cx + 2.5f, cy + 0.5f), end = Offset(cx - 2f, cy + r), strokeWidth = 2.4f, cap = StrokeCap.Round)
+                    drawLine(color = accent, start = Offset(cx + 1.5f, cy - r), end = Offset(cx - 2f, cy + 0.5f), strokeWidth = 2f, cap = StrokeCap.Round)
+                    drawLine(color = accent, start = Offset(cx - 2f, cy + 0.5f), end = Offset(cx + 2f, cy + 0.5f), strokeWidth = 2f, cap = StrokeCap.Round)
+                    drawLine(color = accent, start = Offset(cx + 2f, cy + 0.5f), end = Offset(cx - 1.5f, cy + r), strokeWidth = 2f, cap = StrokeCap.Round)
                 }
                 ResourceIconKind.SUPPLY -> {
-                    drawCircle(color = accent, radius = r * 0.9f, center = Offset(cx, cy))
-                    drawLine(color = Color(0xFF0A111D), start = Offset(cx - r * 0.5f, cy + 1f), end = Offset(cx + r * 0.5f, cy + 1f), strokeWidth = 2f)
+                    drawCircle(color = accent, radius = r * 0.88f, center = Offset(cx, cy))
+                    drawLine(color = Color(0xFF0A111D), start = Offset(cx - r * 0.45f, cy + 0.8f), end = Offset(cx + r * 0.45f, cy + 0.8f), strokeWidth = 1.6f)
                 }
                 ResourceIconKind.GEMS -> {
                     drawCircle(color = accent, radius = r * 0.85f, center = Offset(cx, cy))
@@ -197,7 +199,7 @@ fun ResourceTelemetryChip(
         Text(
             text = valueText,
             color = if (alertRed) TacticalPalette.AccentRed else Color.White,
-            fontSize = 11.sp,
+            fontSize = 9.5.sp,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = FontFamily.Monospace
         )
@@ -205,7 +207,7 @@ fun ResourceTelemetryChip(
             Text(
                 text = rateText,
                 color = accent,
-                fontSize = 9.sp,
+                fontSize = 8.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
@@ -214,7 +216,7 @@ fun ResourceTelemetryChip(
 }
 
 /**
- * Illustrated RTS build card showing the actual top-down structure art inside a beveled game card.
+ * Slim illustrated RTS build card (58dp wide, ~46dp tall) showing miniature building sprite art.
  */
 @Composable
 fun BlueprintBuildCard(
@@ -223,7 +225,7 @@ fun BlueprintBuildCard(
     canAfford: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp, topEnd = 2.dp, bottomStart = 2.dp)
+    val shape = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp)
     val accent = when (blueprint) {
         DeployableBlueprint.ROAD_BARRICADE -> Color(0xFFFACC15)
         DeployableBlueprint.ROTARY_TURRET -> Color(0xFF38BDF8)
@@ -241,61 +243,63 @@ fun BlueprintBuildCard(
     }
 
     val costText = if (blueprint.costFuel > 0) {
-        "${blueprint.flatCostScrap}S ${blueprint.costFuel}F"
+        "${blueprint.flatCostScrap}S/${blueprint.costFuel}F"
     } else {
         "${blueprint.flatCostScrap}S"
     }
 
     Column(
         modifier = Modifier
-            .width(78.dp)
+            .width(58.dp)
             .clip(shape)
             .background(
                 if (selected) {
-                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), Color(0xF50B1322)))
+                    Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), Color(0xEB0B1322)))
                 } else {
-                    Brush.verticalGradient(listOf(Color(0xEE141F32), Color(0xF509101C)))
+                    Brush.verticalGradient(listOf(Color(0xE0141F32), Color(0xEB09101C)))
                 }
             )
             .border(
-                BorderStroke(if (selected) 1.8.dp else 1.dp, if (selected) accent else Color(0xFF2C3E58)),
+                BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent else Color(0xFF2C3E58)),
                 shape
             )
-            .alpha(if (canAfford || selected) 1f else 0.55f)
+            .alpha(if (canAfford || selected) 1f else 0.52f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 3.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Canvas(modifier = Modifier.size(32.dp)) {
+        Canvas(modifier = Modifier.size(22.dp)) {
             drawBlueprintArt(
                 blueprint = blueprint,
                 cx = size.width * 0.5f,
                 cy = size.height * 0.5f,
-                radius = size.minDimension * 0.34f,
+                radius = size.minDimension * 0.36f,
                 turretAngleRad = -0.55f
             )
         }
         Text(
             text = blueprint.displayName.substringBefore(" "),
             color = Color.White,
-            fontSize = 9.sp,
+            fontSize = 8.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 9.sp
         )
         Text(
             text = costText,
             color = if (canAfford) TacticalPalette.AccentAmber else TacticalPalette.AccentRed,
-            fontSize = 9.sp,
+            fontSize = 7.5.sp,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = FontFamily.Monospace,
-            maxLines = 1
+            maxLines = 1,
+            lineHeight = 9.sp
         )
     }
 }
 
 /**
- * Illustrated RTS unit training card showing real fireteam / Pyro / Tank sprite art.
+ * Slim illustrated RTS unit training card (~78dp wide, ~46dp tall).
  */
 @Composable
 fun UnitTrainCard(
@@ -305,62 +309,64 @@ fun UnitTrainCard(
     canTrain: Boolean,
     onClick: () -> Unit
 ) {
-    val shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp, topEnd = 2.dp, bottomStart = 2.dp)
+    val shape = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp)
     val accent = when (unitType) {
         TrainableUnitType.RIFLE_SOLDIER -> TacticalPalette.AccentEmerald
         TrainableUnitType.FLAME_SQUAD -> Color(0xFFF97316)
         TrainableUnitType.HEAVY_SIEGE_TANK -> TacticalPalette.AccentCyan
     }
     val costText = if (unitType.costFuel > 0) {
-        "${unitType.costScrap}S ${unitType.costFuel}F"
+        "${unitType.costScrap}S/${unitType.costFuel}F"
     } else {
         "${unitType.costScrap}S"
     }
 
     Column(
         modifier = Modifier
-            .width(96.dp)
+            .width(78.dp)
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    if (canTrain) listOf(accent.copy(alpha = 0.25f), Color(0xF50B1322))
-                    else listOf(Color(0xEE141F32), Color(0xF509101C))
+                    if (canTrain) listOf(accent.copy(alpha = 0.25f), Color(0xEB0B1322))
+                    else listOf(Color(0xE0141F32), Color(0xEB09101C))
                 )
             )
             .border(
-                BorderStroke(if (canTrain) 1.5.dp else 1.dp, if (canTrain) accent else Color(0xFF334155)),
+                BorderStroke(if (canTrain) 1.4.dp else 1.dp, if (canTrain) accent else Color(0xFF334155)),
                 shape
             )
-            .alpha(if (canTrain) 1f else 0.55f)
+            .alpha(if (canTrain) 1f else 0.52f)
             .clickable(enabled = canTrain, onClick = onClick)
-            .padding(horizontal = 5.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Canvas(modifier = Modifier.size(32.dp)) {
+        Canvas(modifier = Modifier.size(22.dp)) {
             drawUnitArt(
                 unitType = unitType,
                 cx = size.width * 0.5f,
                 cy = size.height * 0.5f,
-                scale = size.minDimension / 34f,
+                scale = size.minDimension / 32f,
                 headingRad = -0.35f
             )
         }
         Text(
-            text = unitType.displayName,
+            text = unitType.displayName.substringBefore(" "),
             color = Color.White,
-            fontSize = 9.sp,
+            fontSize = 8.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 9.sp
         )
         Text(
-            text = if (!unlocked && lockReason != null) lockReason else "$costText · ${unitType.supplyCost}P",
+            text = if (!unlocked && lockReason != null) lockReason else "$costText·${unitType.supplyCost}P",
             color = if (!unlocked) TacticalPalette.AccentRed else TacticalPalette.AccentAmber,
-            fontSize = 8.5.sp,
+            fontSize = 7.5.sp,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 9.sp
         )
     }
 }
