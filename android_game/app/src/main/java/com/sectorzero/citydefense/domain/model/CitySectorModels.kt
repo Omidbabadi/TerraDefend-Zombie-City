@@ -176,7 +176,7 @@ data class WorldCamera(
     }
 
     fun zoomByScale(scaleFactor: Float): WorldCamera {
-        if (scaleFactor <= 0.01f) return this
+        if (!scaleFactor.isFinite() || scaleFactor <= 0f) return this
         val deltaZoom = ln(scaleFactor.toDouble()) / ln(2.0)
         val nextZoom = min(MAX_ZOOM, max(MIN_ZOOM, zoom + deltaZoom))
         return copy(zoom = nextZoom)
