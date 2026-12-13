@@ -205,14 +205,11 @@ object StreetGraphPathfinder {
                 var stepCost = edge.length
                 if (activeBlockers.isNotEmpty()) {
                     val nextNode = graph.nodes[next]
-                    val midX = (curNode.x + nextNode.x) * 0.5f
-                    val midY = (curNode.y + nextNode.y) * 0.5f
                     val blocked = activeBlockers.any { b ->
-                        hypot(b.normX - midX, b.normY - midY) <= 0.036f ||
-                            hypot(b.normX - nextNode.x, b.normY - nextNode.y) <= 0.030f
+                        pointToSegmentDist(b.normX, b.normY, curNode.x, curNode.y, nextNode.x, nextNode.y) <= 0.032f
                     }
                     if (blocked) {
-                        stepCost += 0.28f // Incentivize flanking down open side streets!
+                        stepCost += 0.60f // Strong incentive to flank 1-2 city blocks via open parallel streets!
                     }
                 }
                 val tentativeG = gScore[current] + stepCost
@@ -238,5 +235,23 @@ object StreetGraphPathfinder {
         }
         path.reverse()
         return path
+    }
+
+    private fun pointToSegmentDist(
+        px: Float,
+        py: Float,
+        ax: Float,
+        ay: Float,
+        bx: Float,
+        by: Float
+    ): Float {
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= 1e-8f) return hypot(px - ax, py - ay)
+        val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0f, 1f)
+        val projX = ax + t * dx
+        val projY = ay + t * dy
+        return hypot(px - projX, py - projY)
     }
 }
