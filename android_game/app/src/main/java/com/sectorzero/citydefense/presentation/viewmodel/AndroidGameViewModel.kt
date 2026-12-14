@@ -2770,6 +2770,8 @@ class AndroidGameViewModel(
                 }
             }
 
+            val waveProf = container.waveScalingEngine.getWaveScaling(wave)
+
             // Zombie Outpost Base discovery + 2-zombie defense ambush!
             for (zb in zombieBasesMutable) {
                 if (!zb.destroyed && zb.id !in scoutedDistrictIds && FogOfWarEngine.isVisible(nextFogGrid, zb.normX, zb.normY)) {
@@ -2785,7 +2787,6 @@ class AndroidGameViewModel(
             }
 
             // District Hive discovery + Fog Ambush!
-            val waveProf = container.waveScalingEngine.getWaveScaling(wave)
             for (d in districtsMutable) {
                 if (!d.liberated && !d.hive.destroyed &&
                     d.id !in scoutedDistrictIds &&
