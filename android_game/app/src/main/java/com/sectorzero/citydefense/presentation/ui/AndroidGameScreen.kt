@@ -709,22 +709,6 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) },
                             modifier = Modifier.width(56.dp)
                         )
-                        TacticalGameButton(
-                            label = "BOX",
-                            subLabel = "DRAG",
-                            accentColor = Color(0xFF22D3EE),
-                            selected = state.touchActionMode == AndroidTouchActionMode.BOX_SELECT_UNITS,
-                            compact = true,
-                            onClick = {
-                                val nextMode = if (state.touchActionMode == AndroidTouchActionMode.BOX_SELECT_UNITS) {
-                                    AndroidTouchActionMode.MOVE_ARMY_ON_ROADS
-                                } else {
-                                    AndroidTouchActionMode.BOX_SELECT_UNITS
-                                }
-                                viewModel.setTouchActionMode(nextMode)
-                            },
-                            modifier = Modifier.width(56.dp)
-                        )
                         if (state.liberatedDistrictCount < state.totalDistrictCount) {
                             TacticalGameButton(
                                 label = "RAID",

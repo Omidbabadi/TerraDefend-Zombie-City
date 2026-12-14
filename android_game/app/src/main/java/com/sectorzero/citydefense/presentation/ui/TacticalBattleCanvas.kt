@@ -4,9 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,8 +27,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
@@ -55,6 +56,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -114,7 +116,7 @@ fun TacticalBattleCanvas(
     val latestOnBoxSelect by rememberUpdatedState(onBoxSelectUnits)
     val latestOnPan by rememberUpdatedState(onPanCamera)
     val latestOnZoom by rememberUpdatedState(onZoomCamera)
-    val isBoxMode = state.touchActionMode == AndroidTouchActionMode.BOX_SELECT_UNITS
+    val haptics = LocalHapticFeedback.current
     val startNano = remember { System.nanoTime() }
     val popupPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -127,64 +129,147 @@ fun TacticalBattleCanvas(
     Canvas(
         modifier = modifier
             .onSizeChanged { canvasSize = it }
-            .pointerInput(state.activeSector?.id, isBoxMode) {
-                if (isBoxMode) {
-                    detectDragGestures(
-                        onDragStart = { start ->
-                            boxDragStart = start
-                            boxDragEnd = start
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            boxDragEnd = change.position
-                        },
-                        onDragEnd = {
-                            val s = boxDragStart
-                            val e = boxDragEnd
-                            val b = latestBounds
-                            if (s != null && e != null && b.isValid) {
-                                val (wx1, wy1) = b.screenToWorld(s.x, s.y)
-                                val (wx2, wy2) = b.screenToWorld(e.x, e.y)
-                                latestOnBoxSelect(min(wx1, wx2), min(wy1, wy2), max(wx1, wx2), max(wy1, wy2))
-                            }
-                            boxDragStart = null
-                            boxDragEnd = null
-                        },
-                        onDragCancel = {
-                            boxDragStart = null
-                            boxDragEnd = null
+            .pointerInput(state.activeSector?.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPos = down.position
+                    val downTimeMs = System.currentTimeMillis()
+                    var curPos = downPos
+                    var boxArmed = false
+                    var panMode = false
+                    var multiTouch = false
+                    var prevCentroid = downPos
+                    var prevSpan = 0f
+
+                    val holdTriggerMs = 260L
+                    val slopPx = 14f
+
+                    // Phase 1: Wait up to 260ms to distinguish Tap vs Quick Pan vs Hold-to-Box-Select vs Pinch-Zoom
+                    while (!boxArmed && !panMode && !multiTouch) {
+                        val remaining = holdTriggerMs - (System.currentTimeMillis() - downTimeMs)
+                        if (remaining <= 0L) {
+                            boxArmed = true
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            boxDragStart = downPos
+                            boxDragEnd = curPos
+                            break
                         }
-                    )
-                } else {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val b = latestBounds
-                        if (abs(zoom - 1f) > 0.002f) {
-                            latestOnZoom(zoom)
+                        val event = withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                        if (event == null) {
+                            // Finger held steady for 260ms -> arm RTS Box-Select immediately!
+                            boxArmed = true
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            boxDragStart = downPos
+                            boxDragEnd = curPos
+                            break
                         }
-                        if (pan != Offset.Zero) {
-                            latestOnPan(pan.x, pan.y, b)
-                        }
-                    }
-                }
-            }
-            .pointerInput(state.activeSector?.id, isBoxMode) {
-                if (!isBoxMode) {
-                    detectTapGestures(
-                        onTap = { pos ->
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
+                            // Crisp single tap!
                             val b = latestBounds
                             if (b.isValid) {
-                                val (nx, ny) = b.screenToWorld(pos.x, pos.y)
+                                val (nx, ny) = b.screenToWorld(curPos.x, curPos.y)
                                 latestOnTap(nx, ny, b.widthPx, b.heightPx)
                             }
-                        },
-                        onLongPress = { pos ->
-                            val b = latestBounds
-                            if (b.isValid) {
-                                val (nx, ny) = b.screenToWorld(pos.x, pos.y)
-                                latestOnLongPress(nx, ny)
-                            }
+                            return@awaitEachGesture
                         }
-                    )
+                        if (pressed.size >= 2) {
+                            multiTouch = true
+                            val p0 = pressed[0].position
+                            val p1 = pressed[1].position
+                            prevCentroid = Offset((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f)
+                            prevSpan = hypot(p1.x - p0.x, p1.y - p0.y)
+                            pressed.forEach { it.consume() }
+                            break
+                        }
+                        val p = pressed[0]
+                        curPos = p.position
+                        if (hypot(curPos.x - downPos.x, curPos.y - downPos.y) >= slopPx) {
+                            panMode = true
+                            val b = latestBounds
+                            latestOnPan(curPos.x - prevCentroid.x, curPos.y - prevCentroid.y, b)
+                            prevCentroid = curPos
+                            p.consume()
+                            break
+                        }
+                    }
+
+                    // Phase 2A: Tap-and-Hold-and-Drag RTS Unit Box Selection!
+                    if (boxArmed) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) {
+                                val s = boxDragStart
+                                val e = boxDragEnd
+                                val b = latestBounds
+                                if (s != null && e != null && b.isValid && hypot(e.x - s.x, e.y - s.y) >= 14f) {
+                                    val (wx1, wy1) = b.screenToWorld(s.x, s.y)
+                                    val (wx2, wy2) = b.screenToWorld(e.x, e.y)
+                                    latestOnBoxSelect(min(wx1, wx2), min(wy1, wy2), max(wx1, wx2), max(wy1, wy2))
+                                }
+                                boxDragStart = null
+                                boxDragEnd = null
+                                return@awaitEachGesture
+                            }
+                            if (pressed.size >= 2) {
+                                // Second finger cancels box-select and hands off to pinch-zoom
+                                boxDragStart = null
+                                boxDragEnd = null
+                                multiTouch = true
+                                val p0 = pressed[0].position
+                                val p1 = pressed[1].position
+                                prevCentroid = Offset((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f)
+                                prevSpan = hypot(p1.x - p0.x, p1.y - p0.y)
+                                pressed.forEach { it.consume() }
+                                break
+                            }
+                            val p = pressed[0]
+                            p.consume()
+                            boxDragEnd = p.position
+                        }
+                    }
+
+                    // Phase 2B: Smooth 1-Finger Map Pan & 2-Finger Pinch Zoom
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+
+                        var sumX = 0f
+                        var sumY = 0f
+                        for (c in pressed) {
+                            sumX += c.position.x
+                            sumY += c.position.y
+                            c.consume()
+                        }
+                        val centroid = Offset(sumX / pressed.size, sumY / pressed.size)
+                        val b = latestBounds
+
+                        if (pressed.size >= 2) {
+                            val span = hypot(
+                                pressed[1].position.x - pressed[0].position.x,
+                                pressed[1].position.y - pressed[0].position.y
+                            )
+                            if (multiTouch && prevSpan > 12f && span > 12f) {
+                                val zoomFactor = span / prevSpan
+                                if (abs(zoomFactor - 1f) > 0.002f) {
+                                    latestOnZoom(zoomFactor)
+                                }
+                                latestOnPan(centroid.x - prevCentroid.x, centroid.y - prevCentroid.y, b)
+                            }
+                            multiTouch = true
+                            prevSpan = span
+                            prevCentroid = centroid
+                        } else {
+                            if (!multiTouch) {
+                                latestOnPan(centroid.x - prevCentroid.x, centroid.y - prevCentroid.y, b)
+                            }
+                            multiTouch = false
+                            prevSpan = 0f
+                            prevCentroid = centroid
+                        }
+                    }
                 }
             }
     ) {
@@ -527,16 +612,63 @@ fun TacticalBattleCanvas(
         }
         }
 
-        // 10. Active RTS Box-Select Drag Rectangle (screen space)
+        // 10. Active Tap-Hold-Drag RTS Box-Select Rectangle & Live Unit Highlighting
         val bStart = boxDragStart
         val bEnd = boxDragEnd
         if (bStart != null && bEnd != null) {
-            val left = min(bStart.x, bEnd.x)
-            val top = min(bStart.y, bEnd.y)
-            val rectW = abs(bEnd.x - bStart.x)
-            val rectH = abs(bEnd.y - bStart.y)
-            drawRect(color = Color(0x2E34D399), topLeft = Offset(left, top), size = Size(rectW, rectH))
-            drawRect(color = Color(0xFF34D399), topLeft = Offset(left, top), size = Size(rectW, rectH), style = Stroke(width = 2.2f))
+            val dragLen = hypot(bEnd.x - bStart.x, bEnd.y - bStart.y)
+            val nativeCanvas = drawContext.canvas.nativeCanvas
+            if (dragLen < 14f) {
+                // Armed visual feedback right under finger before dragging
+                drawCircle(color = Color(0x4434D399), radius = 22f, center = bStart)
+                drawCircle(color = Color(0xFF34D399), radius = 22f, center = bStart, style = Stroke(width = 2.4f))
+                popupPaint.textSize = 10.5f * density
+                popupPaint.color = Color(0xFF6EE7B7).toArgb()
+                nativeCanvas.drawText("DRAG TO SELECT UNITS", bStart.x, bStart.y - 30f, popupPaint)
+            } else {
+                val left = min(bStart.x, bEnd.x)
+                val top = min(bStart.y, bEnd.y)
+                val right = max(bStart.x, bEnd.x)
+                val bottom = max(bStart.y, bEnd.y)
+                val rectW = right - left
+                val rectH = bottom - top
+
+                // Live highlight every unit inside the selection box
+                var insideCount = 0
+                state.units.forEach { u ->
+                    if (u.hp > 0f) {
+                        val (ux, uy) = bounds.worldToScreen(u.normX, u.normY)
+                        if (ux in left..right && uy in top..bottom) {
+                            insideCount++
+                            drawCircle(color = Color(0x5534D399), radius = 17f * scaleRef, center = Offset(ux, uy))
+                            drawCircle(color = Color(0xFF6EE7B7), radius = 17f * scaleRef, center = Offset(ux, uy), style = Stroke(width = 2.2f))
+                        }
+                    }
+                }
+
+                // Translucent emerald RTS selection marquee + corner L-brackets
+                drawRect(color = Color(0x2834D399), topLeft = Offset(left, top), size = Size(rectW, rectH))
+                drawRect(color = Color(0xFF34D399), topLeft = Offset(left, top), size = Size(rectW, rectH), style = Stroke(width = 2f))
+                val brk = min(14f, min(rectW, rectH) * 0.35f)
+                val brkColor = Color(0xFFA7F3D0)
+                drawLine(brkColor, Offset(left, top), Offset(left + brk, top), strokeWidth = 3.2f)
+                drawLine(brkColor, Offset(left, top), Offset(left, top + brk), strokeWidth = 3.2f)
+                drawLine(brkColor, Offset(right, top), Offset(right - brk, top), strokeWidth = 3.2f)
+                drawLine(brkColor, Offset(right, top), Offset(right, top + brk), strokeWidth = 3.2f)
+                drawLine(brkColor, Offset(left, bottom), Offset(left + brk, bottom), strokeWidth = 3.2f)
+                drawLine(brkColor, Offset(left, bottom), Offset(left, bottom - brk), strokeWidth = 3.2f)
+                drawLine(brkColor, Offset(right, bottom), Offset(right - brk, bottom), strokeWidth = 3.2f)
+                drawLine(brkColor, Offset(right, bottom), Offset(right, bottom - brk), strokeWidth = 3.2f)
+
+                popupPaint.textSize = 11f * density
+                popupPaint.color = Color(0xFF6EE7B7).toArgb()
+                nativeCanvas.drawText(
+                    if (insideCount > 0) "SELECT $insideCount UNIT${if (insideCount == 1) "" else "S"}" else "BOX SELECT",
+                    (left + right) * 0.5f,
+                    top - 10f,
+                    popupPaint
+                )
+            }
         }
     }
 }
