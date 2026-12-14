@@ -9,6 +9,10 @@ import com.sectorzero.citydefense.di.AppContainer
 import com.sectorzero.citydefense.domain.model.ActiveCampaignSnapshot
 import com.sectorzero.citydefense.domain.model.ActiveTechResearch
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
+import com.sectorzero.citydefense.domain.model.CampaignDifficulty
+import com.sectorzero.citydefense.domain.model.CampaignObjectiveId
+import com.sectorzero.citydefense.domain.model.CampaignObjectiveProgress
+import com.sectorzero.citydefense.domain.model.CampaignStarEvaluator
 import com.sectorzero.citydefense.domain.model.CityDistrict
 import com.sectorzero.citydefense.domain.model.CityScreenBounds
 import com.sectorzero.citydefense.domain.model.CitySearchResult
@@ -119,6 +123,11 @@ data class AndroidGameUiState(
     val awaitingRallyBuildingId: Long? = null,
     val underAttackAlert: UnderAttackAlert? = null,
     val showTechTreeSheet: Boolean = false,
+    val showOpsSheet: Boolean = false,
+    val difficulty: CampaignDifficulty = CampaignDifficulty.STANDARD,
+    val objectives: List<CampaignObjectiveProgress> = emptyList(),
+    val claimedObjectiveIds: Set<CampaignObjectiveId> = emptySet(),
+    val earnedStarsThisRun: Int = 0,
     val wallet: CommanderWallet = CommanderWallet(),
     val savedCampaign: ActiveCampaignSnapshot? = null,
     val firstTimeConquestBonusAwarded: Boolean = false,
@@ -180,6 +189,15 @@ data class AndroidGameUiState(
 
     val totalDistrictCount: Int
         get() = districts.size
+
+    val destroyedBasesCount: Int
+        get() = zombieBases.count { it.destroyed }
+
+    val totalBasesCount: Int
+        get() = zombieBases.size
+
+    val activeObjective: CampaignObjectiveProgress?
+        get() = objectives.firstOrNull { !it.claimed }
 }
 
 class AndroidGameViewModel(
@@ -259,7 +277,14 @@ class AndroidGameViewModel(
 
         viewModelScope.launch {
             container.economyRepository.observeCommanderWallet().collectLatest { wallet ->
-                _uiState.update { it.copy(wallet = wallet) }
+                container.soundEngine.isMuted = wallet.soundMuted
+                _uiState.update { curr ->
+                    curr.copy(
+                        wallet = wallet,
+                        isSoundMuted = wallet.soundMuted,
+                        difficulty = if (curr.phase == GameScreenPhase.TITLE) wallet.preferredDifficulty else curr.difficulty
+                    )
+                }
             }
         }
 
@@ -370,9 +395,57 @@ class AndroidGameViewModel(
     }
 
     fun toggleSoundMuted() {
-        val next = !_uiState.value.isSoundMuted
+        val curr = _uiState.value
+        val next = !curr.isSoundMuted
         container.soundEngine.isMuted = next
-        _uiState.update { it.copy(isSoundMuted = next) }
+        val updatedWallet = curr.wallet.copy(soundMuted = next)
+        _uiState.update { it.copy(isSoundMuted = next, wallet = updatedWallet) }
+        persistWalletSnapshot(updatedWallet)
+    }
+
+    fun selectDifficulty(difficulty: CampaignDifficulty) {
+        val curr = _uiState.value
+        val updatedWallet = curr.wallet.copy(preferredDifficultyName = difficulty.name)
+        _uiState.update { it.copy(difficulty = difficulty, wallet = updatedWallet) }
+        persistWalletSnapshot(updatedWallet)
+        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.35f)
+    }
+
+    fun setOpsSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showOpsSheet = visible) }
+    }
+
+    fun jumpToDistrict(districtId: String) {
+        val d = _uiState.value.districts.firstOrNull { it.id == districtId } ?: return
+        jumpCameraToWorldPoint(d.hive.normX, d.hive.normY)
+        _uiState.update { it.copy(showOpsSheet = false) }
+        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.4f)
+    }
+
+    fun raidDistrict(districtId: String) {
+        val state = _uiState.value
+        val d = state.districts.firstOrNull { it.id == districtId } ?: return
+        jumpCameraToWorldPoint(d.hive.normX, d.hive.normY)
+        _uiState.update { it.copy(showOpsSheet = false) }
+        if (!d.liberated && !d.hive.destroyed && state.units.isNotEmpty()) {
+            if (state.selectedUnitCount == 0) {
+                selectAllUnits()
+            }
+            orderUnitsWithOrder(d.hive.normX, d.hive.normY, UnitOrderType.FOCUS_TARGET, focusHiveId = d.hive.id)
+            postAlert("ASSAULTING ${d.name.uppercase()} HIVE!")
+        }
+    }
+
+    fun deployNextUnconqueredCity() {
+        val state = _uiState.value
+        val conquered = state.wallet.conqueredCityIds
+        val currentId = state.activeSector?.id
+        val nextCity = state.cachedSectors.firstOrNull { it.id !in conquered && it.id != currentId }
+            ?: state.cachedSectors.firstOrNull { it.id != currentId }
+            ?: state.activeSector
+            ?: return
+        selectCitySector(nextCity)
+        startOrRestartGame()
     }
 
     fun toggleGameSpeed() {
@@ -688,11 +761,18 @@ class AndroidGameViewModel(
         val rawNodes = sector?.resourceNodes?.ifEmpty {
             container.roadPathfinder.generateResourceNodesForSector(sector.id, sector.roads)
         } ?: emptyList()
+        val diff = curr.difficulty
         val freshDistricts = sector?.let {
-            container.roadPathfinder.generateDistrictsForSector(it.id, it.roads)
+            container.roadPathfinder.generateDistrictsForSector(it.id, it.roads).map { d ->
+                val scaledHp = d.hive.maxHp * diff.enemyHpMult
+                d.copy(hive = d.hive.copy(hp = scaledHp, maxHp = scaledHp))
+            }
         } ?: emptyList()
         val freshZombieBases = sector?.let {
-            container.roadPathfinder.generateZombieBasesForSector(it.id, it.roads)
+            container.roadPathfinder.generateZombieBasesForSector(it.id, it.roads).map { zb ->
+                val scaledHp = zb.maxHp * diff.enemyHpMult
+                zb.copy(hp = scaledHp, maxHp = scaledHp)
+            }
         } ?: emptyList()
         val evalNodes = container.roadPathfinder.evaluateResourceNodes(rawNodes, ctrl.squareHqZones, emptyList())
         val power = container.roadPathfinder.computePowerGrid(emptyList(), evalNodes, freshDistricts)
@@ -770,6 +850,18 @@ class AndroidGameViewModel(
                 awaitingRallyBuildingId = null,
                 underAttackAlert = null,
                 showTechTreeSheet = false,
+                showOpsSheet = false,
+                earnedStarsThisRun = 0,
+                claimedObjectiveIds = emptySet(),
+                objectives = CampaignStarEvaluator.evaluateObjectives(
+                    operationalBuildingsCount = 0,
+                    activeUnitsCount = starterUnits.size,
+                    exploredPercent = initialFog.exploredPercent,
+                    basesDestroyed = 0,
+                    completedTechCount = 0,
+                    liberatedDistricts = 0,
+                    claimedIds = emptySet()
+                ),
                 primaryHqHp = maxHp,
                 primaryHqMaxHp = maxHp,
                 waveNumber = 1,
@@ -867,7 +959,9 @@ class AndroidGameViewModel(
             },
             fogExploredMask = FogOfWarEngine.encodeExploredMask(state.fogGrid),
             destroyedBaseIds = state.zombieBases.filter { it.destroyed }.map { it.id },
-            completedTechIds = state.completedTechs.map { it.name }
+            completedTechIds = state.completedTechs.map { it.name },
+            difficultyName = state.difficulty.name,
+            claimedObjectiveIds = state.claimedObjectiveIds.map { it.name }
         )
     }
 
@@ -970,6 +1064,10 @@ class AndroidGameViewModel(
         container.soundEngine.play(SfxCue.BUILD_PLACE, 0.55f)
 
         val restoredTechs = snap.completedTechIds.mapNotNull { runCatching { TechResearchId.valueOf(it) }.getOrNull() }.toSet()
+        val restoredDifficulty = CampaignDifficulty.fromNameOrDefault(snap.difficultyName)
+        val restoredClaimedObjs = snap.claimedObjectiveIds.mapNotNull {
+            runCatching { CampaignObjectiveId.valueOf(it) }.getOrNull()
+        }.toSet()
         val decodedFog = FogOfWarEngine.decodeExploredMask(snap.fogExploredMask)
         val restoredFog = FogOfWarEngine.recomputeVisibility(
             previousGrid = decodedFog,
@@ -1027,6 +1125,19 @@ class AndroidGameViewModel(
                 awaitingRallyBuildingId = null,
                 underAttackAlert = null,
                 showTechTreeSheet = false,
+                showOpsSheet = false,
+                difficulty = restoredDifficulty,
+                earnedStarsThisRun = 0,
+                claimedObjectiveIds = restoredClaimedObjs,
+                objectives = CampaignStarEvaluator.evaluateObjectives(
+                    operationalBuildingsCount = restoredBuildings.count { b -> b.buildProgress >= 1f },
+                    activeUnitsCount = restoredUnits.size,
+                    exploredPercent = restoredFog.exploredPercent,
+                    basesDestroyed = restoredZombieBases.count { zb -> zb.destroyed },
+                    completedTechCount = restoredTechs.size,
+                    liberatedDistricts = restoredDistricts.count { d -> d.liberated },
+                    claimedIds = restoredClaimedObjs
+                ),
                 primaryHqHp = snap.primaryHqHp,
                 primaryHqMaxHp = snap.primaryHqMaxHp,
                 waveNumber = snap.waveNumber,
@@ -1401,7 +1512,7 @@ class AndroidGameViewModel(
                 previousGrid = state.fogGrid,
                 sources = buildVisionSources(state.primaryHqHp > 0f, state.buildings, state.units, nextSweeps, state.completedTechs)
             )
-            container.soundEngine.play(SfxCue.UNIT_ORDER, 0.7f)
+            container.soundEngine.play(SfxCue.RADAR_PING, 0.78f)
             _uiState.update {
                 it.copy(
                     awaitingRadarScanTarget = false,
@@ -1437,7 +1548,7 @@ class AndroidGameViewModel(
                     } else z.copy(hp = rem, slowTimer = max(z.slowTimer, 6.5f))
                 } else z
             }
-            container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.75f)
+            container.soundEngine.play(SfxCue.EMP_BLAST, 0.82f)
             _uiState.update {
                 it.copy(
                     awaitingEmpTarget = false,
@@ -1698,8 +1809,9 @@ class AndroidGameViewModel(
                         bonusFuel += 35
                         bonusGems += 25
                         liberatedBanner = "LIBERATED ${d.name.uppercase()}! (${d.bonusType.shortBadge})"
-                        fxList.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, durationSec = 0.65f, colorArgb = 0xFF22C55EL))
-                        popList.add(FloatingPopup(nextEntityId++, d.hive.normX, d.hive.normY, "LIBERATED!", 0xFF22C55EL))
+                        fxList.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.16f, durationSec = 0.72f, colorArgb = 0xFF22C55EL))
+                        popList.add(FloatingPopup(nextEntityId++, d.hive.normX, d.hive.normY, "★ LIBERATED!", 0xFF22C55EL))
+                        container.soundEngine.play(SfxCue.DISTRICT_LIBERATED, 0.9f)
                         d.copy(liberated = true, hive = d.hive.copy(hp = 0f, destroyed = true))
                     } else {
                         d.copy(hive = d.hive.copy(hp = remHp))
@@ -2210,7 +2322,7 @@ class AndroidGameViewModel(
                 nextActiveResearch = null
                 nextAlert = "RESEARCH COMPLETE: ${finished.title.uppercase()} (${finished.shortLabel})!"
                 alertTimerSec = 3.8f
-                container.soundEngine.play(SfxCue.BUILD_PLACE, 0.75f)
+                container.soundEngine.play(SfxCue.TECH_COMPLETE, 0.85f)
                 if (finished == TechResearchId.REACTIVE_ARMOR) {
                     for (i in buildingsMutable.indices) {
                         val b = buildingsMutable[i]
@@ -2261,7 +2373,7 @@ class AndroidGameViewModel(
                 nextAlert = "BLOOD MOON NIGHT ${nextDayNight.dayNumber}: HORDE SURGE!"
                 alertTimerSec = 3.5f
                 nextShake = max(nextShake, 0.45f)
-                container.soundEngine.play(SfxCue.ALERT_WARN, 0.65f)
+                container.soundEngine.play(SfxCue.BOSS_HORN, 0.78f)
             } else {
                 val nextDay = nextDayNight.dayNumber + 1
                 nextDayNight = DayNightState(
@@ -2487,7 +2599,7 @@ class AndroidGameViewModel(
                 ZombieArchetype.SPITTER -> 64f
                 ZombieArchetype.JUGGERNAUT -> 280f
                 ZombieArchetype.SIEGE_TITAN -> 740f
-            } * waveProf.hpMultiplier
+            } * waveProf.hpMultiplier * state.difficulty.enemyHpMult
             // Calibrated whole-city zombie movement speeds (menacing & tactical, not supersonic!)
             val zSpd = when (arch) {
                 ZombieArchetype.WALKER -> 0.014f
@@ -2500,7 +2612,7 @@ class AndroidGameViewModel(
                 ZombieArchetype.SIEGE_TITAN -> 52f
                 ZombieArchetype.JUGGERNAUT -> 32f
                 else -> 18f
-            } * waveProf.damageMultiplier
+            } * waveProf.damageMultiplier * state.difficulty.enemyDamageMult
             val reward = when (arch) {
                 ZombieArchetype.SIEGE_TITAN -> 130
                 ZombieArchetype.JUGGERNAUT -> 44
@@ -2546,7 +2658,7 @@ class AndroidGameViewModel(
                     nextAlert = "⚠ SIEGE TITAN BOSS INCOMING ON STREET!"
                     alertTimerSec = 4.0f
                     nextShake = max(nextShake, 0.7f)
-                    container.soundEngine.play(SfxCue.ALERT_WARN, 0.8f)
+                    container.soundEngine.play(SfxCue.BOSS_HORN, 0.9f)
                 }
                 spawnTimerSec = waveProfile.spawnIntervalSec
             }
@@ -2651,9 +2763,9 @@ class AndroidGameViewModel(
                 nextShake = max(nextShake, 0.9f)
                 nextAlert = "LIBERATED ${d.name.uppercase()}! (${d.bonusType.shortBadge})"
                 alertTimerSec = 4.0f
-                addPopup(d.hive.normX, d.hive.normY, "LIBERATED!", 0xFF22C55EL)
-                newExplosions.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.14f, durationSec = 0.65f, colorArgb = 0xFF22C55EL))
-                container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.85f)
+                addPopup(d.hive.normX, d.hive.normY, "★ LIBERATED!", 0xFF22C55EL)
+                newExplosions.add(VisualExplosion(nextEntityId++, d.hive.normX, d.hive.normY, 0.16f, durationSec = 0.75f, colorArgb = 0xFF22C55EL))
+                container.soundEngine.play(SfxCue.DISTRICT_LIBERATED, 0.9f)
             } else {
                 districtsMutable[dIdx] = d.copy(hive = d.hive.copy(hp = remHp))
             }
@@ -2761,7 +2873,10 @@ class AndroidGameViewModel(
                             }
                         }
                     } else {
-                        container.soundEngine.play(SfxCue.TURRET_SHOT, 0.35f)
+                        container.soundEngine.play(
+                            if (b.blueprint == DeployableBlueprint.RAIL_SNIPER_TOWER) SfxCue.SNIPER_CRACK else SfxCue.TURRET_SHOT,
+                            if (b.blueprint == DeployableBlueprint.RAIL_SNIPER_TOWER) 0.55f else 0.35f
+                        )
                         val remHp = target.hp - dealt
                         if (remHp <= 0f) {
                             onZombieKilled(target)
@@ -2985,6 +3100,9 @@ class AndroidGameViewModel(
                             }
                         }
                     } else {
+                        if (u.unitType == TrainableUnitType.SNIPER_TEAM) {
+                            container.soundEngine.play(SfxCue.SNIPER_CRACK, 0.52f)
+                        }
                         val rem = target.hp - finalDmg
                         if (rem <= 0f) {
                             onZombieKilled(target)
@@ -3257,14 +3375,67 @@ class AndroidGameViewModel(
             else -> state.phase
         }
 
-        val nextScore = state.runScore + killsThisTick * 25 + bonusScoreThisTick +
+        // Evaluate live 6-stage Campaign Mission Objectives & claim milestone bounties automatically!
+        val liberatedNow = districtsMutable.count { it.liberated }
+        val basesDestroyedNow = zombieBasesMutable.count { it.destroyed }
+        val nextClaimedObjs = state.claimedObjectiveIds.toMutableSet()
+        val rawObjectives = CampaignStarEvaluator.evaluateObjectives(
+            operationalBuildingsCount = survivingBuildings.count { it.buildProgress >= 1f },
+            activeUnitsCount = survivingUnits.size,
+            exploredPercent = nextExploredPct,
+            basesDestroyed = basesDestroyedNow,
+            completedTechCount = nextCompletedTechs.size,
+            liberatedDistricts = liberatedNow,
+            claimedIds = nextClaimedObjs
+        )
+        var objectiveNewlyClaimed = false
+        val finalObjectives = rawObjectives.map { obj ->
+            if (!obj.claimed && obj.current >= obj.target) {
+                nextClaimedObjs.add(obj.id)
+                scrapEarned += obj.id.scrapReward
+                fuelEarned += obj.id.fuelReward
+                gemsEarned += obj.id.gemsReward
+                bonusScoreThisTick += 220
+                objectiveNewlyClaimed = true
+                nextAlert = "OBJECTIVE COMPLETE: ${obj.id.title.uppercase()} (+${obj.id.gemsReward}G)"
+                alertTimerSec = 3.8f
+                addPopup(0.5f, 0.48f, "★ ${obj.id.title.uppercase()}!", 0xFFFDE047L)
+                container.soundEngine.play(SfxCue.OBJECTIVE_DONE, 0.85f)
+                obj.copy(claimed = true)
+            } else {
+                obj
+            }
+        }
+
+        val rewardMult = state.difficulty.rewardMult
+        val scaledGemsEarned = (gemsEarned * rewardMult).roundToInt()
+        val rawTickScore = killsThisTick * 25 + bonusScoreThisTick +
             (if (gemsEarned > 0) wave * 120 else 0) + (if (victory) 1000 else 0)
+        val nextScore = state.runScore + (rawTickScore * rewardMult).roundToInt()
         val isFirstConquest = victory && sector.id !in state.wallet.conqueredCityIds
-        val conquestGemsBonus = if (isFirstConquest) 100 else 0
-        val totalGemsThisTick = gemsEarned + conquestGemsBonus
+        val conquestGemsBonus = if (isFirstConquest) (100 * rewardMult).roundToInt() else 0
+        val totalGemsThisTick = scaledGemsEarned + conquestGemsBonus
         val nextConqueredSet = if (victory) state.wallet.conqueredCityIds + sector.id else state.wallet.conqueredCityIds
+
+        val earnedStars = if (victory) {
+            CampaignStarEvaluator.computeVictoryStars(
+                hqHpRatio = (baseHp / state.primaryHqMaxHp.coerceAtLeast(1f)).coerceIn(0f, 1f),
+                dayNumber = nextDayNight.dayNumber,
+                basesDestroyed = basesDestroyedNow,
+                difficulty = state.difficulty
+            )
+        } else 0
+        val nextStarRatings = if (victory) {
+            val prevStars = state.wallet.cityStarRatings[sector.id] ?: 0
+            state.wallet.cityStarRatings + (sector.id to max(prevStars, earnedStars))
+        } else {
+            state.wallet.cityStarRatings
+        }
+        val newlyLiberatedDistricts = max(0, liberatedNow - state.liberatedDistrictCount)
         val updatedWallet = if (
             totalGemsThisTick > 0 ||
+            killsThisTick > 0 ||
+            newlyLiberatedDistricts > 0 ||
             nextPhase == GameScreenPhase.GAME_OVER ||
             wave > state.wallet.bestWave ||
             nextScore > state.wallet.bestScore
@@ -3273,23 +3444,36 @@ class AndroidGameViewModel(
                 gems = state.wallet.gems + totalGemsThisTick,
                 bestWave = max(state.wallet.bestWave, wave),
                 bestScore = max(state.wallet.bestScore, nextScore),
-                conqueredCityIds = nextConqueredSet
+                conqueredCityIds = nextConqueredSet,
+                cityStarRatings = nextStarRatings,
+                totalCampaignKills = state.wallet.totalCampaignKills + killsThisTick,
+                totalDistrictsLiberated = state.wallet.totalDistrictsLiberated + newlyLiberatedDistricts
             )
         } else {
             state.wallet
         }
 
-        if (totalGemsThisTick > 0 || nextPhase == GameScreenPhase.GAME_OVER) {
+        if (nextPhase == GameScreenPhase.GAME_OVER) {
+            container.soundEngine.play(
+                if (victory) SfxCue.VICTORY_FANFARE else SfxCue.DEFEAT_TONE,
+                0.92f
+            )
+        }
+
+        if (totalGemsThisTick > 0 || newlyLiberatedDistricts > 0 || objectiveNewlyClaimed || nextPhase == GameScreenPhase.GAME_OVER) {
             persistWalletSnapshot(updatedWallet)
         }
 
         val selectedStillAlive = state.selectedBuildingId?.takeIf { id -> survivingBuildings.any { it.id == id } }
-        val shouldAutoSave = nextPhase == GameScreenPhase.PLAYING && (bonusScoreThisTick > 0 || gemsEarned > 0)
+        val shouldAutoSave = nextPhase == GameScreenPhase.PLAYING && (bonusScoreThisTick > 0 || gemsEarned > 0 || objectiveNewlyClaimed)
 
         _uiState.update {
             it.copy(
                 phase = nextPhase,
                 victoryAchieved = victory,
+                earnedStarsThisRun = if (victory) earnedStars else it.earnedStarsThisRun,
+                objectives = finalObjectives,
+                claimedObjectiveIds = nextClaimedObjs,
                 firstTimeConquestBonusAwarded = it.firstTimeConquestBonusAwarded || isFirstConquest,
                 screenShake = nextShake,
                 dayNight = nextDayNight,

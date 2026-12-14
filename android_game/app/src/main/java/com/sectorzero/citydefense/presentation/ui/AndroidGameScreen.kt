@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +63,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
+import com.sectorzero.citydefense.domain.model.CampaignDifficulty
 import com.sectorzero.citydefense.domain.model.CityScreenBounds
+import com.sectorzero.citydefense.domain.model.CommanderRank
 import com.sectorzero.citydefense.domain.model.DayNightPhase
 import com.sectorzero.citydefense.domain.model.DeployableBlueprint
 import com.sectorzero.citydefense.domain.model.DockTabCategory
@@ -341,25 +344,35 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             Spacer(modifier = Modifier.height(14.dp))
                             MilitaryHudPanel(cutSize = 6.dp) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "★ ${state.wallet.conqueredCityIds.size}/6 CONQUERED",
+                                        text = "${state.wallet.rank.insignia} ${state.wallet.rank.title.uppercase()}",
+                                        color = TacticalPalette.AccentAmber,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text(
+                                        text = "${state.wallet.conqueredCityIds.size}/6 CITIES · ${state.wallet.totalStars}★",
                                         color = TacticalPalette.AccentEmerald,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontFamily = FontFamily.Monospace
                                     )
                                     Text(
-                                        text = "BEST WAVE ${state.wallet.bestWave}",
+                                        text = "W${state.wallet.bestWave}",
                                         color = Color.White,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = FontFamily.Monospace
                                     )
                                     Text(
-                                        text = "${state.wallet.gems} GEMS",
+                                        text = "${state.wallet.gems}G",
                                         color = Color(0xFF38BDF8),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
@@ -394,6 +407,29 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+
+                                // Tactical Difficulty Tier Selector
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    CampaignDifficulty.entries.forEach { diff ->
+                                        val active = state.difficulty == diff
+                                        val accent = when (diff) {
+                                            CampaignDifficulty.STANDARD -> TacticalPalette.AccentEmerald
+                                            CampaignDifficulty.VETERAN -> TacticalPalette.AccentAmber
+                                            CampaignDifficulty.APOCALYPSE -> TacticalPalette.AccentRed
+                                        }
+                                        TacticalGameButton(
+                                            label = diff.shortLabel,
+                                            accentColor = accent,
+                                            selected = active,
+                                            compact = true,
+                                            onClick = { viewModel.selectDifficulty(diff) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
 
                                 state.savedCampaign?.let { snap ->
                                     TacticalGameButton(
@@ -470,8 +506,9 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 text = "${state.liberatedDistrictCount}/${state.totalDistrictCount}D",
                                 color = Color(0xFF34D399),
                                 fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.clickable { viewModel.setOpsSheetVisible(true) }
                             )
                             Text(
                                 text = "FOG ${state.exploredPercent}%",
@@ -574,6 +611,13 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TacticalGameButton(
+                                label = "OPS",
+                                accentColor = TacticalPalette.AccentEmerald,
+                                selected = state.showOpsSheet,
+                                compact = true,
+                                onClick = { viewModel.setOpsSheetVisible(true) }
+                            )
                             TacticalGameButton(
                                 label = "TECH",
                                 accentColor = Color(0xFF818CF8),
@@ -1229,7 +1273,7 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                 }
             }
 
-            // 6. Victory / Defeat Overlay
+            // 6. Victory / Defeat Post-Battle Debrief Overlay
             if (state.phase == GameScreenPhase.GAME_OVER) {
                 Box(
                     modifier = Modifier.fillMaxSize().background(Color(0xD9050A12)),
@@ -1238,52 +1282,77 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                     MilitaryHudPanel(
                         cutSize = 14.dp,
                         borderColor = if (state.victoryAchieved) TacticalPalette.AccentEmerald else TacticalPalette.AccentRed,
-                        modifier = Modifier.fillMaxWidth(0.64f)
+                        modifier = Modifier.fillMaxWidth(0.70f)
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Text(
-                                text = if (state.victoryAchieved) "CITY LIBERATED!" else "HQ OVERRUN",
-                                color = if (state.victoryAchieved) TacticalPalette.AccentEmerald else TacticalPalette.AccentRed,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                text = state.activeSector?.name ?: "City Sector",
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 13.sp
-                            )
-                            HorizontalDivider(color = Color(0xFF1E293B))
-                            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                                Text("DISTRICTS: ${state.liberatedDistrictCount}/${state.totalDistrictCount}", color = TacticalPalette.AccentEmerald, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                                Text("DAY ${state.dayNight.dayNumber} · WAVE ${state.waveNumber}", color = Color.White, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                                Text("KILLS: ${state.zombiesEliminated}", color = Color.White, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (state.victoryAchieved) "CITY LIBERATED!" else "HQ OVERRUN",
+                                    color = if (state.victoryAchieved) TacticalPalette.AccentEmerald else TacticalPalette.AccentRed,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                Text(
+                                    text = "[${state.difficulty.displayName.uppercase()}]",
+                                    color = TacticalPalette.AccentAmber,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            if (state.victoryAchieved) {
+                                val stars = state.earnedStarsThisRun.coerceIn(1, 3)
+                                val starLine = "★".repeat(stars) + "☆".repeat(3 - stars)
+                                Text(
+                                    text = "$starLine  CAMPAIGN RATING ($stars/3 STARS)",
+                                    color = TacticalPalette.AccentYellow,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace
+                                )
                             }
                             Text(
-                                text = "SCORE ${state.runScore} · GEMS +${state.gemsEarnedThisRun}",
-                                color = TacticalPalette.AccentAmber,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
+                                text = "${state.activeSector?.name ?: "City Sector"} · ${state.wallet.rank.insignia} ${state.wallet.rank.title.uppercase()}",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 12.sp
                             )
+                            HorizontalDivider(color = Color(0xFF1E293B))
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text("DISTRICTS ${state.liberatedDistrictCount}/${state.totalDistrictCount}", color = TacticalPalette.AccentEmerald, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                                Text("BASES ${state.destroyedBasesCount}/${state.totalBasesCount}", color = Color(0xFFF97316), fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                                Text("TECH ${state.completedTechs.size}/4", color = Color(0xFFA5B4FC), fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                                Text("OBJ ${state.claimedObjectiveIds.size}/6", color = Color(0xFF38BDF8), fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                Text("DAY ${state.dayNight.dayNumber} · WAVE ${state.waveNumber}", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Text("KILLS ${state.zombiesEliminated}", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                                Text("SCORE ${state.runScore} · +${state.gemsEarnedThisRun}G", color = TacticalPalette.AccentAmber, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            }
                             if (state.firstTimeConquestBonusAwarded) {
                                 Text(
-                                    text = "★ FIRST-TIME CITY CONQUEST MEDAL (+100 BONUS GEMS)",
+                                    text = "★ FIRST-TIME CITY CONQUEST MEDAL (+${(100 * state.difficulty.rewardMult).roundToInt()} BONUS GEMS)",
                                     color = TacticalPalette.AccentEmerald,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 TacticalGameButton(
                                     label = "DEPLOY AGAIN",
                                     accentColor = TacticalPalette.AccentAmber,
-                                    solidFill = true,
+                                    solidFill = !state.victoryAchieved,
                                     onClick = { viewModel.startOrRestartGame() },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1295,8 +1364,9 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                 )
                                 TacticalGameButton(
                                     label = "NEXT CITY",
-                                    accentColor = Color.White,
-                                    onClick = { viewModel.setCityPickerVisible(true) },
+                                    accentColor = TacticalPalette.AccentEmerald,
+                                    solidFill = state.victoryAchieved,
+                                    onClick = { viewModel.deployNextUnconqueredCity() },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -1369,8 +1439,9 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             HorizontalDivider(color = Color(0xFF1E293B))
                         }
 
+                        val nextRank = CommanderRank.nextRankOrNull(state.wallet.rank)
                         Text(
-                            text = "CAMPAIGN CITIES (${state.wallet.conqueredCityIds.size} CONQUERED)",
+                            text = "CAMPAIGN CITIES (${state.wallet.conqueredCityIds.size}/${state.cachedSectors.size} LIBERATED · ${state.wallet.totalStars}★ · ${state.wallet.rank.title.uppercase()}${if (nextRank != null) " → ${nextRank.title.uppercase()}" else ""})",
                             color = TacticalPalette.AccentEmerald,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -1378,8 +1449,10 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         )
                         state.cachedSectors.forEach { city ->
                             val isConquered = city.id in state.wallet.conqueredCityIds
+                            val stars = state.wallet.cityStarRatings[city.id] ?: if (isConquered) 1 else 0
+                            val starBadge = if (stars > 0) " " + "★".repeat(stars) + "☆".repeat(3 - stars) else ""
                             TacticalGameButton(
-                                label = if (isConquered) "★ ${city.name} [CONQUERED]" else city.name,
+                                label = if (isConquered) "${city.name}$starBadge [LIBERATED]" else city.name,
                                 subLabel = "${city.city} · ${city.roads.size} Real Roads · ${city.districts.size} Districts",
                                 accentColor = if (isConquered) TacticalPalette.AccentEmerald else TacticalPalette.AccentAmber,
                                 selected = state.activeSector?.id == city.id,
@@ -1551,6 +1624,168 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                         enabled = canStart,
                                         onClick = { viewModel.startTechResearch(tech) }
                                     )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+            }
+
+            // 10. City Liberation & Campaign Operations (OPS) Sheet
+            if (state.showOpsSheet) {
+                ModalBottomSheet(onDismissRequest = { viewModel.setOpsSheetVisible(false) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "CITY LIBERATION OPS",
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 17.sp,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "${state.playerControlPercent}% · ${state.difficulty.shortLabel}",
+                                color = TacticalPalette.AccentEmerald,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("DISTRICTS ${state.liberatedDistrictCount}/${state.totalDistrictCount}", color = TacticalPalette.AccentEmerald, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            Text("BASES ${state.destroyedBasesCount}/${state.totalBasesCount}", color = Color(0xFFF97316), fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            Text("FOG ${state.exploredPercent}%", color = Color(0xFF38BDF8), fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        }
+                        HorizontalDivider(color = Color(0xFF1E293B))
+                        Text(
+                            text = "CAMPAIGN OBJECTIVES (${state.claimedObjectiveIds.size}/${state.objectives.size})",
+                            color = TacticalPalette.AccentAmber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        state.objectives.forEach { obj ->
+                            MilitaryHudPanel(
+                                cutSize = 6.dp,
+                                borderColor = if (obj.claimed) TacticalPalette.AccentEmerald else TacticalPalette.BorderSteel,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = "${if (obj.claimed) "✓ " else ""}${obj.id.title}",
+                                            color = if (obj.claimed) TacticalPalette.AccentEmerald else Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                        Text(obj.id.description, color = Color(0xFFCBD5E1), fontSize = 10.sp)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = if (obj.claimed) "CLAIMED" else "${obj.current}/${obj.target}",
+                                            color = if (obj.claimed) TacticalPalette.AccentEmerald else TacticalPalette.AccentYellow,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                if (obj.id.scrapReward > 0) append("+${obj.id.scrapReward}S ")
+                                                if (obj.id.fuelReward > 0) append("+${obj.id.fuelReward}F ")
+                                                append("+${obj.id.gemsReward}G")
+                                            },
+                                            color = Color(0xFF38BDF8),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = Color(0xFF1E293B))
+                        Text(
+                            text = "CITY DISTRICTS & LIBERATION BONUSES",
+                            color = TacticalPalette.AccentEmerald,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        state.districts.forEach { d ->
+                            val explored = d.liberated || FogOfWarEngine.isExplored(state.fogGrid, d.hive.normX, d.hive.normY)
+                            val hpPct = ((d.hive.hp / d.hive.maxHp.coerceAtLeast(1f)) * 100f).roundToInt().coerceIn(0, 100)
+                            MilitaryHudPanel(
+                                cutSize = 6.dp,
+                                borderColor = when {
+                                    d.liberated -> TacticalPalette.AccentEmerald
+                                    explored -> TacticalPalette.AccentRed
+                                    else -> TacticalPalette.BorderSteel
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = "${if (d.liberated) "★ " else ""}${d.name} [${d.bonusType.shortBadge}]",
+                                            color = if (d.liberated) TacticalPalette.AccentEmerald else Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                        Text(
+                                            text = when {
+                                                d.liberated -> "LIBERATED · ${d.bonusType.description}"
+                                                explored -> "HIVE ACTIVE (${hpPct}% HP) · Liberate for ${d.bonusType.shortBadge}"
+                                                else -> "SHROUDED IN FOG · Scout with Recon Humvee or Radar Scan"
+                                            },
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    if (d.liberated) {
+                                        TacticalGameButton(
+                                            label = "VIEW",
+                                            accentColor = TacticalPalette.AccentEmerald,
+                                            compact = true,
+                                            onClick = { viewModel.jumpToDistrict(d.id) }
+                                        )
+                                    } else if (explored) {
+                                        TacticalGameButton(
+                                            label = if (state.units.isNotEmpty()) "RAID" else "VIEW",
+                                            accentColor = TacticalPalette.AccentRed,
+                                            solidFill = state.units.isNotEmpty(),
+                                            compact = true,
+                                            onClick = {
+                                                if (state.units.isNotEmpty()) viewModel.raidDistrict(d.id)
+                                                else viewModel.jumpToDistrict(d.id)
+                                            }
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "IN FOG",
+                                            color = TacticalPalette.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -1,6 +1,7 @@
 package com.sectorzero.citydefense.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -34,6 +35,11 @@ class OfflineSectorDataSource(private val context: Context) {
     private val bestScoreKey = intPreferencesKey("commander_best_score")
     private val bestWaveKey = intPreferencesKey("commander_best_wave")
     private val conqueredCitiesKey = stringPreferencesKey("conquered_city_ids_csv")
+    private val cityStarsKey = stringPreferencesKey("city_star_ratings_csv")
+    private val totalKillsKey = intPreferencesKey("commander_total_kills")
+    private val totalDistrictsKey = intPreferencesKey("commander_total_districts")
+    private val difficultyKey = stringPreferencesKey("commander_preferred_difficulty")
+    private val soundMutedKey = booleanPreferencesKey("commander_sound_muted")
     private val activeCampaignKey = stringPreferencesKey("active_campaign_snapshot_v1")
     private val customSectorsKey = stringPreferencesKey("cached_custom_sectors_json")
 
@@ -144,12 +150,27 @@ class OfflineSectorDataSource(private val context: Context) {
                 ?.filter { it.isNotEmpty() }
                 ?.toSet()
                 ?: emptySet()
+            val starMap = prefs[cityStarsKey]
+                ?.split(",")
+                ?.mapNotNull { entry ->
+                    val parts = entry.split(":")
+                    val id = parts.getOrNull(0)?.trim().orEmpty()
+                    val stars = parts.getOrNull(1)?.trim()?.toIntOrNull()
+                    if (id.isNotEmpty() && stars != null) id to stars.coerceIn(1, 3) else null
+                }
+                ?.toMap()
+                ?: emptyMap()
             CommanderWallet(
                 gems = prefs[gemsKey] ?: 250,
                 bestScore = prefs[bestScoreKey] ?: 0,
                 bestWave = prefs[bestWaveKey] ?: 1,
                 conqueredCityIds = conquered,
-                upgrades = defaultUpgrades
+                upgrades = defaultUpgrades,
+                cityStarRatings = starMap,
+                totalCampaignKills = prefs[totalKillsKey] ?: 0,
+                totalDistrictsLiberated = prefs[totalDistrictsKey] ?: 0,
+                preferredDifficultyName = prefs[difficultyKey] ?: "STANDARD",
+                soundMuted = prefs[soundMutedKey] ?: false
             )
         }
     }
@@ -160,6 +181,11 @@ class OfflineSectorDataSource(private val context: Context) {
             prefs[bestScoreKey] = wallet.bestScore
             prefs[bestWaveKey] = wallet.bestWave
             prefs[conqueredCitiesKey] = wallet.conqueredCityIds.joinToString(",")
+            prefs[cityStarsKey] = wallet.cityStarRatings.entries.joinToString(",") { "${it.key}:${it.value}" }
+            prefs[totalKillsKey] = wallet.totalCampaignKills
+            prefs[totalDistrictsKey] = wallet.totalDistrictsLiberated
+            prefs[difficultyKey] = wallet.preferredDifficultyName
+            prefs[soundMutedKey] = wallet.soundMuted
             wallet.upgrades.forEach { upg ->
                 prefs[intPreferencesKey("upg_${upg.id}")] = upg.level
             }

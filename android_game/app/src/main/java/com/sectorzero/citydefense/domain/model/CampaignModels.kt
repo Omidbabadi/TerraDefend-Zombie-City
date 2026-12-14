@@ -53,7 +53,9 @@ data class ActiveCampaignSnapshot(
     val districts: List<SavedDistrictState>,
     val fogExploredMask: String = "",
     val destroyedBaseIds: List<String> = emptyList(),
-    val completedTechIds: List<String> = emptyList()
+    val completedTechIds: List<String> = emptyList(),
+    val difficultyName: String = CampaignDifficulty.STANDARD.name,
+    val claimedObjectiveIds: List<String> = emptyList()
 ) {
     val liberatedCount: Int get() = districts.count { it.liberated }
     val totalDistricts: Int get() = districts.size

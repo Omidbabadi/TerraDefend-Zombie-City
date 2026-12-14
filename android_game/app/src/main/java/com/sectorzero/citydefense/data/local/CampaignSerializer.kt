@@ -60,7 +60,19 @@ object CampaignSerializer {
 
         val basesSection = snapshot.destroyedBaseIds.joinToString(ITEM_SEP) { clean(it) }
         val techSection = snapshot.completedTechIds.joinToString(ITEM_SEP) { clean(it) }
-        return listOf(header, bSection, uSection, dSection, clean(snapshot.fogExploredMask), basesSection, techSection).joinToString(SECTION_SEP)
+        val diffSection = clean(snapshot.difficultyName)
+        val objSection = snapshot.claimedObjectiveIds.joinToString(ITEM_SEP) { clean(it) }
+        return listOf(
+            header,
+            bSection,
+            uSection,
+            dSection,
+            clean(snapshot.fogExploredMask),
+            basesSection,
+            techSection,
+            diffSection,
+            objSection
+        ).joinToString(SECTION_SEP)
     }
 
     fun decode(raw: String): ActiveCampaignSnapshot? {
@@ -149,6 +161,13 @@ object CampaignSerializer {
                     ?.split(ITEM_SEP)
                     ?: emptyList(),
                 completedTechIds = sections.getOrNull(6)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.split(ITEM_SEP)
+                    ?: emptyList(),
+                difficultyName = sections.getOrNull(7)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "STANDARD",
+                claimedObjectiveIds = sections.getOrNull(8)
                     ?.takeIf { it.isNotBlank() }
                     ?.split(ITEM_SEP)
                     ?: emptyList()

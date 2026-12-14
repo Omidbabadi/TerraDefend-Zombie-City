@@ -321,8 +321,14 @@ fun TacticalBattleCanvas(
             val dW = d.halfSpanX * 2f * bw
             val dH = d.halfSpanY * 2f * bh
             if (d.liberated) {
-                drawRect(color = Color(0x1810B981), topLeft = Offset(dl, dtTop), size = Size(dW, dH))
-                drawRect(color = Color(0x8822C55E), topLeft = Offset(dl, dtTop), size = Size(dW, dH), style = Stroke(width = 1.6f, pathEffect = dashEffect))
+                drawRect(color = Color(0x2010B981), topLeft = Offset(dl, dtTop), size = Size(dW, dH))
+                drawRect(color = Color(0x9922C55E), topLeft = Offset(dl, dtTop), size = Size(dW, dH), style = Stroke(width = 1.8f, pathEffect = dashEffect))
+                // Liberated district tactical beacon at former hive coordinates
+                val (lx, ly) = bounds.worldToScreen(d.hive.normX, d.hive.normY)
+                val beaconR = (9f + sin(animTimeSec * 3.2f) * 2.2f) * scaleRef
+                drawCircle(color = Color(0x2A10B981), radius = beaconR * 1.9f, center = Offset(lx, ly))
+                drawCircle(color = Color(0xCC34D399), radius = beaconR, center = Offset(lx, ly), style = Stroke(width = 1.8f * scaleRef))
+                drawCircle(color = Color(0xFF10B981), radius = 3.5f * scaleRef, center = Offset(lx, ly))
             } else {
                 drawRect(color = Color(0x3D7F1D1D), topLeft = Offset(dl, dtTop), size = Size(dW, dH))
                 drawRect(color = Color(0x77EF4444), topLeft = Offset(dl, dtTop), size = Size(dW, dH), style = Stroke(width = 1.4f, pathEffect = dashEffect))
