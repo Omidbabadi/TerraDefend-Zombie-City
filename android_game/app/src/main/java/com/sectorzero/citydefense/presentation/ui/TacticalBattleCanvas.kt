@@ -443,6 +443,35 @@ fun TacticalBattleCanvas(
                 isLowPower = state.powerGrid.isLowPower,
                 animTimeSec = animTimeSec
             )
+
+            // Active unit training progress arc around Barracks / Tank Plant
+            val activeTrain = state.productionQueue.firstOrNull { it.producerBuildingId == b.id }
+            if (activeTrain != null) {
+                val pr = 19f * scaleRef
+                drawArc(
+                    color = Color(0xFF34D399),
+                    startAngle = -90f,
+                    sweepAngle = 360f * activeTrain.progress,
+                    useCenter = false,
+                    topLeft = Offset(bx - pr, by - pr),
+                    size = Size(pr * 2f, pr * 2f),
+                    style = Stroke(width = 2.6f * scaleRef, cap = StrokeCap.Round)
+                )
+            }
+
+            // Custom Per-Building Rally Flag when selected
+            if (isSelected && b.customRallyX != null && b.customRallyY != null) {
+                val (frx, fry) = bounds.worldToScreen(b.customRallyX, b.customRallyY)
+                drawLine(
+                    color = Color(0xBB34D399),
+                    start = Offset(bx, by),
+                    end = Offset(frx, fry),
+                    strokeWidth = 2f,
+                    pathEffect = dashEffect
+                )
+                drawLine(color = Color(0xFF34D399), start = Offset(frx, fry), end = Offset(frx, fry - 14f * scaleRef), strokeWidth = 2f)
+                drawRect(color = Color(0xFF34D399), topLeft = Offset(frx, fry - 14f * scaleRef), size = Size(8f * scaleRef, 5f * scaleRef))
+            }
         }
 
         // 5. Animated Zombies (visible ONLY inside active Fog of War vision!)
@@ -509,6 +538,16 @@ fun TacticalBattleCanvas(
             drawMapEvent(event = ev, ex = ex, ey = ey, scale = scaleRef, animTimeSec = animTimeSec)
         }
 
+        // 6.3. Active Satellite Radar Sweep Pulses (expanding cyan sonar circles!)
+        state.radarSweeps.forEach { rs ->
+            val (rx, ry) = bounds.worldToScreen(rs.normX, rs.normY)
+            val radPx = bounds.worldDistanceToPx(rs.radiusNorm)
+            val sweepPulse = (animTimeSec * 0.9f) % 1f
+            drawCircle(color = Color(0x1622D3EE), radius = radPx, center = Offset(rx, ry))
+            drawCircle(color = Color(0xAA22D3EE), radius = radPx, center = Offset(rx, ry), style = Stroke(width = 1.8f, pathEffect = dashEffect))
+            drawCircle(color = Color(0xFF22D3EE).copy(alpha = (1f - sweepPulse) * 0.65f), radius = radPx * sweepPulse, center = Offset(rx, ry), style = Stroke(width = 2.2f))
+        }
+
         // 6.5. Blood Moon Night Atmospheric Lighting
         val nightAlpha = state.dayNight.nightIntensity * 0.34f
         if (nightAlpha > 0.01f) {
@@ -545,6 +584,12 @@ fun TacticalBattleCanvas(
                 ProjectileStyle.ZOMBIE_ACID -> {
                     drawCircle(color = Color(0x8884CC16), radius = 6.5f * scaleRef, center = Offset(curX, curY))
                     drawCircle(color = Color(0xFFD9F99D), radius = 3f * scaleRef, center = Offset(curX, curY))
+                }
+                ProjectileStyle.REPAIR_BEAM -> {
+                    val alpha = (1f - t * 0.7f).coerceIn(0f, 1f)
+                    drawLine(color = Color(0xFF38BDF8).copy(alpha = alpha * 0.55f), start = Offset(sx, sy), end = Offset(ex, ey), strokeWidth = 5.5f * scaleRef, cap = StrokeCap.Round)
+                    drawLine(color = Color(0xFFE0F2FE).copy(alpha = alpha), start = Offset(sx, sy), end = Offset(ex, ey), strokeWidth = 2f * scaleRef, cap = StrokeCap.Round)
+                    drawCircle(color = Color(0xFF7DD3FC).copy(alpha = alpha), radius = 4f * scaleRef, center = Offset(ex, ey))
                 }
                 ProjectileStyle.BULLET -> {
                     val tailT = (t - 0.30f).coerceAtLeast(0f)

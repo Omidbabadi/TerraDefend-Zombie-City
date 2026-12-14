@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -378,18 +380,25 @@ fun BlueprintBuildCard(
 /**
  * Slim illustrated RTS unit training card (~78dp wide, ~46dp tall).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun UnitTrainCard(
     unitType: TrainableUnitType,
     unlocked: Boolean,
     lockReason: String?,
     canTrain: Boolean,
-    onClick: () -> Unit
+    queuedCount: Int = 0,
+    trainProgress: Float? = null,
+    onClick: () -> Unit,
+    onCancelQueued: (() -> Unit)? = null
 ) {
     val shape = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp)
     val accent = when (unitType) {
         TrainableUnitType.RIFLE_SOLDIER -> TacticalPalette.AccentEmerald
+        TrainableUnitType.COMBAT_ENGINEER -> Color(0xFFFACC15)
         TrainableUnitType.RECON_HUMVEE -> Color(0xFF84CC16)
+        TrainableUnitType.ROCKET_SQUAD -> Color(0xFFF43F5E)
+        TrainableUnitType.SNIPER_TEAM -> Color(0xFFF59E0B)
         TrainableUnitType.FLAME_SQUAD -> Color(0xFFF97316)
         TrainableUnitType.HEAVY_SIEGE_TANK -> TacticalPalette.AccentCyan
     }
@@ -405,27 +414,42 @@ fun UnitTrainCard(
             .clip(shape)
             .background(
                 Brush.verticalGradient(
-                    if (canTrain) listOf(accent.copy(alpha = 0.25f), Color(0xEB0B1322))
+                    if (canTrain || queuedCount > 0) listOf(accent.copy(alpha = 0.25f), Color(0xEB0B1322))
                     else listOf(Color(0xE0141F32), Color(0xEB09101C))
                 )
             )
             .border(
-                BorderStroke(if (canTrain) 1.4.dp else 1.dp, if (canTrain) accent else Color(0xFF334155)),
+                BorderStroke(if (canTrain || queuedCount > 0) 1.4.dp else 1.dp, if (canTrain || queuedCount > 0) accent else Color(0xFF334155)),
                 shape
             )
-            .alpha(if (canTrain) 1f else 0.52f)
-            .clickable(enabled = canTrain, onClick = onClick)
+            .alpha(if (canTrain || queuedCount > 0) 1f else 0.52f)
+            .combinedClickable(
+                enabled = canTrain || queuedCount > 0,
+                onClick = { if (canTrain) onClick() },
+                onLongClick = { if (queuedCount > 0) onCancelQueued?.invoke() }
+            )
             .padding(horizontal = 4.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Canvas(modifier = Modifier.size(22.dp)) {
-            drawUnitArt(
-                unitType = unitType,
-                cx = size.width * 0.5f,
-                cy = size.height * 0.5f,
-                scale = size.minDimension / 32f,
-                headingRad = -0.35f
-            )
+        Box(contentAlignment = Alignment.TopEnd) {
+            Canvas(modifier = Modifier.size(22.dp)) {
+                drawUnitArt(
+                    unitType = unitType,
+                    cx = size.width * 0.5f,
+                    cy = size.height * 0.5f,
+                    scale = size.minDimension / 32f,
+                    headingRad = -0.35f
+                )
+            }
+            if (queuedCount > 0) {
+                Text(
+                    text = "x$queuedCount",
+                    color = TacticalPalette.AccentYellow,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
         }
         Text(
             text = unitType.displayName.substringBefore(" "),
@@ -446,5 +470,20 @@ fun UnitTrainCard(
             overflow = TextOverflow.Ellipsis,
             lineHeight = 9.sp
         )
+        if (trainProgress != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(Color(0xFF0F172A))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(trainProgress.coerceIn(0f, 1f))
+                        .height(2.5.dp)
+                        .background(accent)
+                )
+            }
+        }
     }
 }

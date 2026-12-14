@@ -69,11 +69,13 @@ import com.sectorzero.citydefense.domain.model.DockTabCategory
 import com.sectorzero.citydefense.domain.model.GameScreenPhase
 import com.sectorzero.citydefense.domain.model.MapEventType
 import com.sectorzero.citydefense.domain.model.SquadStance
+import com.sectorzero.citydefense.domain.model.TechResearchId
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
 import com.sectorzero.citydefense.domain.model.UnitOrderType
 import com.sectorzero.citydefense.domain.model.ZombieArchetype
 import com.sectorzero.citydefense.domain.usecase.FogOfWarEngine
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawBlueprintArt
+import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawUnitArt
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameViewModel
 import com.sectorzero.citydefense.presentation.viewmodel.DragPlacementPreview
@@ -514,28 +516,54 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             )
                             ResourceTelemetryChip(
                                 kind = ResourceIconKind.SUPPLY,
-                                valueText = "${state.unitSupplyUsed}/${state.unitSupplyCap}"
+                                valueText = "${state.unitSupplyUsed + state.queuedSupplyTotal}/${state.unitSupplyCap}"
                             )
+                            state.activeResearch?.let { res ->
+                                Text(
+                                    text = "TECH ${res.remainingSec.roundToInt()}s",
+                                    color = Color(0xFFA5B4FC),
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                     }
 
-                    // TOP-CENTER: Compact Toast Banner (strictly below the 26dp top strip)
-                    state.bannerAlert?.let { alert ->
-                        MilitaryHudPanel(
-                            cutSize = 5.dp,
-                            borderColor = TacticalPalette.AccentAmber,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 30.dp)
-                        ) {
-                            Text(
-                                text = alert,
-                                color = Color(0xFFFDE68A),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    // TOP-CENTER: Compact Under-Attack Jump Alert + Toast Banner (strictly below 26dp top strip)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 30.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.underAttackAlert?.let { ua ->
+                            TacticalGameButton(
+                                label = "⚠ ${ua.label} · JUMP",
+                                accentColor = TacticalPalette.AccentRed,
+                                solidFill = true,
+                                compact = true,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.jumpToUnderAttack()
+                                }
                             )
+                        }
+                        state.bannerAlert?.let { alert ->
+                            MilitaryHudPanel(
+                                cutSize = 5.dp,
+                                borderColor = TacticalPalette.AccentAmber
+                            ) {
+                                Text(
+                                    text = alert,
+                                    color = Color(0xFFFDE68A),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
 
@@ -546,6 +574,13 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TacticalGameButton(
+                                label = "TECH",
+                                accentColor = Color(0xFF818CF8),
+                                selected = state.activeResearch != null || state.completedTechs.isNotEmpty(),
+                                compact = true,
+                                onClick = { viewModel.setTechTreeVisible(true) }
+                            )
                             TacticalGameButton(
                                 label = "${state.gameSpeed}X",
                                 accentColor = if (state.gameSpeed > 1) TacticalPalette.AccentAmber else Color(0xFF94A3B8),
@@ -660,6 +695,26 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        if (b.blueprint == DeployableBlueprint.INFANTRY_BARRACKS || b.blueprint == DeployableBlueprint.VEHICLE_FACTORY) {
+                                            TacticalGameButton(
+                                                label = "RALLY",
+                                                accentColor = TacticalPalette.AccentEmerald,
+                                                selected = state.awaitingRallyBuildingId == b.id,
+                                                compact = true,
+                                                onClick = { viewModel.beginSettingBuildingRally(b.id) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (b.blueprint == DeployableBlueprint.TECH_LAB) {
+                                            TacticalGameButton(
+                                                label = "RESEARCH",
+                                                accentColor = Color(0xFF818CF8),
+                                                solidFill = true,
+                                                compact = true,
+                                                onClick = { viewModel.setTechTreeVisible(true) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                         if (repairCost > 0) {
                                             TacticalGameButton(
                                                 label = "FIX ${repairCost}S",
@@ -675,6 +730,84 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                             accentColor = TacticalPalette.AccentRed,
                                             compact = true,
                                             onClick = { viewModel.salvageSelectedBuilding() },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        } ?: state.primarySelectedUnit?.let { unit ->
+                            // Compact Right-Edge Selected Unit / Squad Status Card (152dp wide)
+                            val selCount = state.selectedUnitCount
+                            MilitaryHudPanel(
+                                cutSize = 6.dp,
+                                borderColor = TacticalPalette.AccentEmerald,
+                                modifier = Modifier.width(152.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Canvas(modifier = Modifier.size(18.dp)) {
+                                                drawUnitArt(unit.unitType, size.width * 0.5f, size.height * 0.5f, size.minDimension / 28f, -0.35f)
+                                            }
+                                            Column {
+                                                Text(
+                                                    text = if (selCount > 1) "SQUAD ($selCount UNITS)" else unit.unitType.displayName,
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1
+                                                )
+                                                val stars = if (unit.veteranRank > 0) " · ${"★".repeat(unit.veteranRank)}" else ""
+                                                Text(
+                                                    text = "HP ${unit.hp.roundToInt()}/${unit.maxHp.roundToInt()}$stars",
+                                                    color = TacticalPalette.TextMuted,
+                                                    fontSize = 8.sp,
+                                                    fontFamily = FontFamily.Monospace
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.deselectAllUnits() },
+                                            modifier = Modifier.size(18.dp)
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Deselect", tint = Color(0xFF94A3B8))
+                                        }
+                                    }
+                                    Text(
+                                        text = "ORD:${unit.orderType.shortLabel} · KILLS:${unit.kills}${if (unit.controlGroup > 0) " · G${unit.controlGroup}" else ""}",
+                                        color = Color(0xFF6EE7B7),
+                                        fontSize = 7.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        TacticalGameButton(
+                                            label = "FIND",
+                                            accentColor = Color(0xFF38BDF8),
+                                            compact = true,
+                                            onClick = { viewModel.centerOnSelectedUnits() },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TacticalGameButton(
+                                            label = "HOLD",
+                                            accentColor = TacticalPalette.AccentAmber,
+                                            selected = unit.orderType == UnitOrderType.HOLD,
+                                            compact = true,
+                                            onClick = { viewModel.orderSelectedUnitsHold() },
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -707,6 +840,24 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                             selected = state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS,
                             compact = true,
                             onClick = { viewModel.setTouchActionMode(AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) },
+                            modifier = Modifier.width(56.dp)
+                        )
+                        TacticalGameButton(
+                            label = if (state.radarScanCooldownSec > 0f) "SC ${state.radarScanCooldownSec.roundToInt()}s" else "SCAN",
+                            accentColor = Color(0xFF22D3EE),
+                            selected = state.awaitingRadarScanTarget,
+                            enabled = state.radarScanCooldownSec <= 0f,
+                            compact = true,
+                            onClick = { viewModel.toggleRadarScanMode() },
+                            modifier = Modifier.width(56.dp)
+                        )
+                        TacticalGameButton(
+                            label = if (state.empPulseCooldownSec > 0f) "EM ${state.empPulseCooldownSec.roundToInt()}s" else "EMP",
+                            accentColor = Color(0xFF818CF8),
+                            selected = state.awaitingEmpTarget,
+                            enabled = state.empPulseCooldownSec <= 0f,
+                            compact = true,
+                            onClick = { viewModel.toggleEmpPulseMode() },
                             modifier = Modifier.width(56.dp)
                         )
                         if (state.liberatedDistrictCount < state.totalDistrictCount) {
@@ -884,7 +1035,8 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                                 }
                                                 val techOk = !unitType.requiresTechLab || state.hasTechLab
                                                 val unlocked = hasProducer && techOk
-                                                val hasSupply = state.unitSupplyUsed + unitType.supplyCost <= state.unitSupplyCap
+                                                val usedSup = state.unitSupplyUsed + state.queuedSupplyTotal
+                                                val hasSupply = usedSup + unitType.supplyCost <= state.unitSupplyCap
                                                 val canAfford = state.scrap >= unitType.costScrap && state.fuel >= unitType.costFuel
                                                 val lockReason = when {
                                                     !hasProducer -> "NEED ${unitType.requiredBuilding.displayName.substringBefore(" ").uppercase()}"
@@ -896,11 +1048,17 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                                     unitType = unitType,
                                                     unlocked = unlocked,
                                                     lockReason = lockReason,
-                                                    canTrain = unlocked && hasSupply && canAfford,
+                                                    canTrain = unlocked && hasSupply && canAfford && state.productionQueue.size < 6,
+                                                    queuedCount = state.queuedCountFor(unitType),
+                                                    trainProgress = state.activeProgressFor(unitType),
                                                     onClick = {
                                                         if (viewModel.trainUnit(unitType)) {
                                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                         }
+                                                    },
+                                                    onCancelQueued = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        viewModel.cancelQueuedUnit(unitType)
                                                     }
                                                 )
                                             }
@@ -1316,6 +1474,84 @@ fun AndroidGameScreen(viewModel: AndroidGameViewModel) {
                                     onClick = { viewModel.claimSupplyPack(pack) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+            }
+            // 9. Live In-Match Tech Lab Research Tree Sheet
+            if (state.showTechTreeSheet) {
+                ModalBottomSheet(onDismissRequest = { viewModel.setTechTreeVisible(false) }) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("TECH LAB RESEARCH", fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace, fontSize = 17.sp, color = Color.White)
+                            Text(
+                                text = "${state.scrap} SCRAP · ${state.fuel} FUEL",
+                                color = TacticalPalette.AccentAmber,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        if (!state.hasTechLab) {
+                            Text(
+                                text = "Build a Tech Lab (MIL tab) to unlock live battlefield research upgrades.",
+                                color = TacticalPalette.AccentAmber,
+                                fontSize = 12.sp
+                            )
+                        }
+                        TechResearchId.entries.forEach { tech ->
+                            val isDone = tech in state.completedTechs
+                            val isRunning = state.activeResearch?.tech == tech
+                            val canStart = state.hasTechLab && !isDone && state.activeResearch == null &&
+                                state.scrap >= tech.costScrap && state.fuel >= tech.costFuel
+                            MilitaryHudPanel(
+                                cutSize = 8.dp,
+                                borderColor = when {
+                                    isDone -> TacticalPalette.AccentEmerald
+                                    isRunning -> Color(0xFF818CF8)
+                                    else -> TacticalPalette.BorderSteel
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "${tech.title} [${tech.shortLabel}]",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(tech.description, color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                                    }
+                                    TacticalGameButton(
+                                        label = when {
+                                            isDone -> "DONE"
+                                            isRunning -> "${state.activeResearch?.remainingSec?.roundToInt() ?: 0}s"
+                                            else -> "RESEARCH"
+                                        },
+                                        subLabel = if (isDone || isRunning) null else "${tech.costScrap}S/${tech.costFuel}F",
+                                        accentColor = if (isDone) TacticalPalette.AccentEmerald else Color(0xFF818CF8),
+                                        solidFill = canStart,
+                                        enabled = canStart,
+                                        onClick = { viewModel.startTechResearch(tech) }
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.height(16.dp))

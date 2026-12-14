@@ -40,7 +40,8 @@ enum class TrainableUnitType(
     val supplyCost: Int,
     val requiredBuilding: DeployableBlueprint,
     val requiresTechLab: Boolean = false,
-    val visionRadiusNorm: Float = 0.085f
+    val visionRadiusNorm: Float = 0.085f,
+    val buildTimeSec: Float = 3.5f
 ) {
     RIFLE_SOLDIER(
         displayName = "Rifle Squad",
@@ -48,7 +49,17 @@ enum class TrainableUnitType(
         costFuel = 0,
         supplyCost = 1,
         requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
-        visionRadiusNorm = 0.088f
+        visionRadiusNorm = 0.088f,
+        buildTimeSec = 2.8f
+    ),
+    COMBAT_ENGINEER(
+        displayName = "Engineer",
+        costScrap = 65,
+        costFuel = 0,
+        supplyCost = 1,
+        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
+        visionRadiusNorm = 0.082f,
+        buildTimeSec = 3.0f
     ),
     RECON_HUMVEE(
         displayName = "Recon Humvee",
@@ -56,7 +67,27 @@ enum class TrainableUnitType(
         costFuel = 12,
         supplyCost = 1,
         requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
-        visionRadiusNorm = 0.140f
+        visionRadiusNorm = 0.140f,
+        buildTimeSec = 3.4f
+    ),
+    ROCKET_SQUAD(
+        displayName = "Rocket Team",
+        costScrap = 120,
+        costFuel = 15,
+        supplyCost = 2,
+        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
+        visionRadiusNorm = 0.092f,
+        buildTimeSec = 4.2f
+    ),
+    SNIPER_TEAM(
+        displayName = "Sniper Team",
+        costScrap = 115,
+        costFuel = 10,
+        supplyCost = 1,
+        requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
+        requiresTechLab = true,
+        visionRadiusNorm = 0.128f,
+        buildTimeSec = 4.2f
     ),
     FLAME_SQUAD(
         displayName = "Pyro Squad",
@@ -65,7 +96,8 @@ enum class TrainableUnitType(
         supplyCost = 2,
         requiredBuilding = DeployableBlueprint.INFANTRY_BARRACKS,
         requiresTechLab = true,
-        visionRadiusNorm = 0.085f
+        visionRadiusNorm = 0.085f,
+        buildTimeSec = 4.0f
     ),
     HEAVY_SIEGE_TANK(
         displayName = "Siege Tank",
@@ -73,9 +105,86 @@ enum class TrainableUnitType(
         costFuel = 35,
         supplyCost = 3,
         requiredBuilding = DeployableBlueprint.VEHICLE_FACTORY,
-        visionRadiusNorm = 0.102f
+        visionRadiusNorm = 0.102f,
+        buildTimeSec = 5.8f
     )
 }
+
+enum class TechResearchId(
+    val title: String,
+    val shortLabel: String,
+    val description: String,
+    val costScrap: Int,
+    val costFuel: Int,
+    val researchTimeSec: Float
+) {
+    INCENDIARY_ROUNDS(
+        title = "Incendiary Ammo",
+        shortLabel = "+25% DMG",
+        description = "All infantry, snipers & rotary turrets deal +25% damage",
+        costScrap = 140,
+        costFuel = 25,
+        researchTimeSec = 10f
+    ),
+    REACTIVE_ARMOR(
+        title = "Reactive Armor",
+        shortLabel = "+30% HP",
+        description = "Reinforces all buildings, barricades & units with +30% Max HP",
+        costScrap = 160,
+        costFuel = 30,
+        researchTimeSec = 12f
+    ),
+    AUTO_RELOADERS(
+        title = "Auto-Reloaders",
+        shortLabel = "+22% ROF",
+        description = "+22% weapon fire rate across base & army, +35% faster unit training",
+        costScrap = 180,
+        costFuel = 35,
+        researchTimeSec = 12f
+    ),
+    ORBITAL_SAT_LINK(
+        title = "Orbital Sat Link",
+        shortLabel = "+30% VIS",
+        description = "+30% Fog vision radius everywhere & -40% Radar Scan cooldown",
+        costScrap = 200,
+        costFuel = 40,
+        researchTimeSec = 14f
+    )
+}
+
+data class ActiveTechResearch(
+    val tech: TechResearchId,
+    val remainingSec: Float,
+    val totalSec: Float
+) {
+    val progress: Float get() = (1f - remainingSec / totalSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+}
+
+data class ProductionQueueItem(
+    val id: Long,
+    val unitType: TrainableUnitType,
+    val producerBuildingId: Long,
+    val remainingSec: Float,
+    val totalSec: Float
+) {
+    val progress: Float get() = (1f - remainingSec / totalSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+}
+
+data class RadarSweepPulse(
+    val id: Long,
+    val normX: Float,
+    val normY: Float,
+    val radiusNorm: Float = 0.22f,
+    val secondsRemaining: Float = 12f,
+    val maxSeconds: Float = 12f
+)
+
+data class UnderAttackAlert(
+    val normX: Float,
+    val normY: Float,
+    val label: String,
+    val secondsRemaining: Float = 7f
+)
 
 enum class DeployableBlueprint(
     val displayName: String,
@@ -323,7 +432,8 @@ enum class ProjectileStyle {
     CRYO_PULSE,
     MORTAR_SHELL,
     FLAME_STREAM,
-    ZOMBIE_ACID
+    ZOMBIE_ACID,
+    REPAIR_BEAM
 }
 
 data class VisualProjectile(
@@ -369,7 +479,9 @@ data class DefenseBuilding(
     val overheated: Boolean = false,
     val cooldown: Float = 0f,
     val economyTimer: Float = 0f,
-    val turretAngleRad: Float = 0f
+    val turretAngleRad: Float = 0f,
+    val customRallyX: Float? = null,
+    val customRallyY: Float? = null
 ) {
     val upgradeCostScrap: Int
         get() = (blueprint.flatCostScrap * 0.8f * level).toInt()

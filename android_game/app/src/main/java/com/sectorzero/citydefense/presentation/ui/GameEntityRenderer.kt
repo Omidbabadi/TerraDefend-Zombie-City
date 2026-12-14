@@ -850,6 +850,70 @@ object GameEntityRenderer {
                     }
                 }
 
+                TrainableUnitType.COMBAT_ENGINEER -> {
+                    // 2-man Field Combat Engineers (utility toolpack, blue/yellow safety helmet, cyan plasma arc-welder)
+                    val bob = sin(animTimeSec * 8f) * 0.8f * scale
+                    val offsets = arrayOf(Offset(2.5f * scale, -4.2f * scale + bob), Offset(-2.5f * scale, 4.2f * scale - bob))
+                    for (off in offsets) {
+                        val sx = cx + off.x
+                        val sy = cy + off.y
+                        drawCircle(color = Color(0x77020617), radius = 4.4f * scale, center = Offset(sx + 1f * scale, sy + 1.5f * scale))
+                        // Heavy yellow utility repair pack
+                        drawRoundRect(color = Color(0xFFCA8A04), topLeft = Offset(sx - 4.8f * scale, sy - 2.6f * scale), size = Size(3f * scale, 5.2f * scale), cornerRadius = CornerRadius(1f * scale, 1f * scale))
+                        // Steel-blue engineer armor
+                        drawRoundRect(color = Color(0xFF1E3A8A), topLeft = Offset(sx - 2.4f * scale, sy - 4.2f * scale), size = Size(5.6f * scale, 8.4f * scale), cornerRadius = CornerRadius(2.2f * scale, 2.2f * scale))
+                        // Welding torch + glowing cyan arc tip
+                        drawLine(color = Color(0xFF94A3B8), start = Offset(sx + 1.5f * scale, sy + 1.5f * scale), end = Offset(sx + 9.2f * scale, sy + 1.5f * scale), strokeWidth = 2f * scale, cap = StrokeCap.Round)
+                        drawCircle(color = Color(0xFF38BDF8), radius = 1.9f * scale, center = Offset(sx + 9.8f * scale, sy + 1.5f * scale))
+                        // Yellow tactical hard-helmet
+                        drawCircle(color = Color(0xFFFACC15), radius = 2.8f * scale, center = Offset(sx + 0.4f * scale, sy))
+                    }
+                }
+
+                TrainableUnitType.ROCKET_SQUAD -> {
+                    // 2-man Anti-Armor Demolition Team (over-shoulder Javelin/RPG launcher + loader)
+                    val bob = sin(animTimeSec * 7f) * 0.8f * scale
+                    val offsets = arrayOf(Offset(2.5f * scale, -4.2f * scale + bob), Offset(-3f * scale, 4.4f * scale - bob))
+                    offsets.forEachIndexed { idx, off ->
+                        val sx = cx + off.x
+                        val sy = cy + off.y
+                        drawCircle(color = Color(0x77020617), radius = 4.5f * scale, center = Offset(sx + 1f * scale, sy + 1.5f * scale))
+                        drawRoundRect(color = Color(0xFF334155), topLeft = Offset(sx - 2.6f * scale, sy - 4.4f * scale), size = Size(5.8f * scale, 8.8f * scale), cornerRadius = CornerRadius(2.2f * scale, 2.2f * scale))
+                        if (idx == 0) {
+                            // Heavy shoulder-mounted rocket tube + crimson warhead nose
+                            drawLine(color = Color(0xFF475569), start = Offset(sx - 6f * scale, sy + 2f * scale), end = Offset(sx + 10.5f * scale, sy + 2f * scale), strokeWidth = 3.2f * scale, cap = StrokeCap.Round)
+                            drawCircle(color = Color(0xFFEF4444), radius = 1.9f * scale, center = Offset(sx + 11.2f * scale, sy + 2f * scale))
+                        } else {
+                            // Spotter / ammo loader with spare missile pack
+                            drawRoundRect(color = Color(0xFF7F1D1D), topLeft = Offset(sx - 4.8f * scale, sy - 2.4f * scale), size = Size(2.8f * scale, 4.8f * scale), cornerRadius = CornerRadius(1f * scale, 1f * scale))
+                            drawLine(color = Color(0xFFCBD5E1), start = Offset(sx + 1f * scale, sy + 1.5f * scale), end = Offset(sx + 7.5f * scale, sy + 1.5f * scale), strokeWidth = 1.6f * scale)
+                        }
+                        drawCircle(color = Color(0xFFF43F5E), radius = 2.8f * scale, center = Offset(sx + 0.4f * scale, sy))
+                    }
+                }
+
+                TrainableUnitType.SNIPER_TEAM -> {
+                    // 2-man Ghillie-Camo Long-Range Sniper & Spotter with long silenced rifle & scope glint
+                    val offsets = arrayOf(Offset(2.5f * scale, -3.8f * scale), Offset(-3.5f * scale, 4.2f * scale))
+                    offsets.forEachIndexed { idx, off ->
+                        val sx = cx + off.x
+                        val sy = cy + off.y
+                        drawCircle(color = Color(0x66020617), radius = 4.2f * scale, center = Offset(sx + 1f * scale, sy + 1.4f * scale))
+                        // Woodland ghillie cloak shoulders
+                        drawRoundRect(color = Color(0xFF14532D), topLeft = Offset(sx - 3.2f * scale, sy - 4.2f * scale), size = Size(6.4f * scale, 8.4f * scale), cornerRadius = CornerRadius(3f * scale, 3f * scale))
+                        if (idx == 0) {
+                            // Extra-long suppressed sniper rifle + golden optic glint
+                            drawLine(color = Color(0xFF0F172A), start = Offset(sx - 2f * scale, sy + 1.4f * scale), end = Offset(sx + 13.5f * scale, sy + 1.4f * scale), strokeWidth = 1.9f * scale, cap = StrokeCap.Round)
+                            drawCircle(color = Color(0xFFFEF08A), radius = 1.5f * scale, center = Offset(sx + 4.5f * scale, sy + 1.2f * scale))
+                        } else {
+                            // Spotter binoculars
+                            drawCircle(color = Color(0xFF38BDF8), radius = 1.4f * scale, center = Offset(sx + 3.2f * scale, sy - 1f * scale))
+                            drawCircle(color = Color(0xFF38BDF8), radius = 1.4f * scale, center = Offset(sx + 3.2f * scale, sy + 1f * scale))
+                        }
+                        drawCircle(color = Color(0xFF16A34A), radius = 2.6f * scale, center = Offset(sx + 0.3f * scale, sy))
+                    }
+                }
+
                 TrainableUnitType.RECON_HUMVEE -> {
                     // Realistic Top-Down Armored Military HMMWV (desert-olive hull, radiator hood, split windshield, spare tire, gunner turret)
                     drawRoundRect(

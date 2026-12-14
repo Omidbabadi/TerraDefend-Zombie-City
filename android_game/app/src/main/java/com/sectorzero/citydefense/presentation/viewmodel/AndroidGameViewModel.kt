@@ -7,6 +7,7 @@ import com.sectorzero.citydefense.data.audio.SfxCue
 import com.sectorzero.citydefense.data.map.NativeMapTileEngine
 import com.sectorzero.citydefense.di.AppContainer
 import com.sectorzero.citydefense.domain.model.ActiveCampaignSnapshot
+import com.sectorzero.citydefense.domain.model.ActiveTechResearch
 import com.sectorzero.citydefense.domain.model.AndroidTouchActionMode
 import com.sectorzero.citydefense.domain.model.CityDistrict
 import com.sectorzero.citydefense.domain.model.CityScreenBounds
@@ -27,7 +28,9 @@ import com.sectorzero.citydefense.domain.model.MapResourceNode
 import com.sectorzero.citydefense.domain.model.MapTileStyle
 import com.sectorzero.citydefense.domain.model.MilitaryUnit
 import com.sectorzero.citydefense.domain.model.PowerGridStatus
+import com.sectorzero.citydefense.domain.model.ProductionQueueItem
 import com.sectorzero.citydefense.domain.model.ProjectileStyle
+import com.sectorzero.citydefense.domain.model.RadarSweepPulse
 import com.sectorzero.citydefense.domain.model.ResourceNodeType
 import com.sectorzero.citydefense.domain.model.SavedBuildingState
 import com.sectorzero.citydefense.domain.model.SavedDistrictState
@@ -35,7 +38,9 @@ import com.sectorzero.citydefense.domain.model.SavedUnitState
 import com.sectorzero.citydefense.domain.model.SquadStance
 import com.sectorzero.citydefense.domain.model.SquareTerritoryZone
 import com.sectorzero.citydefense.domain.model.StoreSupplyPack
+import com.sectorzero.citydefense.domain.model.TechResearchId
 import com.sectorzero.citydefense.domain.model.TrainableUnitType
+import com.sectorzero.citydefense.domain.model.UnderAttackAlert
 import com.sectorzero.citydefense.domain.model.UnitOrderType
 import com.sectorzero.citydefense.domain.model.VisualExplosion
 import com.sectorzero.citydefense.domain.model.VisualProjectile
@@ -103,6 +108,17 @@ data class AndroidGameUiState(
     val unitSupplyUsed: Int = 0,
     val unitSupplyCap: Int = 6,
     val hasTechLab: Boolean = false,
+    val productionQueue: List<ProductionQueueItem> = emptyList(),
+    val completedTechs: Set<TechResearchId> = emptySet(),
+    val activeResearch: ActiveTechResearch? = null,
+    val radarSweeps: List<RadarSweepPulse> = emptyList(),
+    val radarScanCooldownSec: Float = 0f,
+    val empPulseCooldownSec: Float = 0f,
+    val awaitingRadarScanTarget: Boolean = false,
+    val awaitingEmpTarget: Boolean = false,
+    val awaitingRallyBuildingId: Long? = null,
+    val underAttackAlert: UnderAttackAlert? = null,
+    val showTechTreeSheet: Boolean = false,
     val wallet: CommanderWallet = CommanderWallet(),
     val savedCampaign: ActiveCampaignSnapshot? = null,
     val firstTimeConquestBonusAwarded: Boolean = false,
@@ -151,6 +167,13 @@ data class AndroidGameUiState(
         get() = units.firstOrNull { it.selected && it.hp > 0f }
 
     fun controlGroupCount(groupNum: Int): Int = units.count { it.controlGroup == groupNum && it.hp > 0f }
+
+    fun queuedCountFor(type: TrainableUnitType): Int = productionQueue.count { it.unitType == type }
+
+    fun activeProgressFor(type: TrainableUnitType): Float? = productionQueue.firstOrNull { it.unitType == type }?.progress
+
+    val queuedSupplyTotal: Int
+        get() = productionQueue.sumOf { it.unitType.supplyCost }
 
     val liberatedDistrictCount: Int
         get() = districts.count { it.liberated }
@@ -270,20 +293,28 @@ class AndroidGameViewModel(
     private fun buildVisionSources(
         hqAlive: Boolean,
         buildings: List<DefenseBuilding>,
-        units: List<MilitaryUnit>
+        units: List<MilitaryUnit>,
+        radarSweeps: List<RadarSweepPulse> = emptyList(),
+        completedTechs: Set<TechResearchId> = emptySet()
     ): List<VisionSource> {
-        val list = ArrayList<VisionSource>(buildings.size + units.size + 1)
+        val visMult = if (TechResearchId.ORBITAL_SAT_LINK in completedTechs) 1.30f else 1.0f
+        val list = ArrayList<VisionSource>(buildings.size + units.size + radarSweeps.size + 1)
         if (hqAlive) {
-            list.add(VisionSource(0.5f, 0.5f, 0.145f))
+            list.add(VisionSource(0.5f, 0.5f, 0.145f * visMult))
         }
         for (b in buildings) {
             if (b.hp > 0f && b.buildProgress >= 0.35f) {
-                list.add(VisionSource(b.normX, b.normY, b.visionRadiusNorm()))
+                list.add(VisionSource(b.normX, b.normY, b.visionRadiusNorm() * visMult))
             }
         }
         for (u in units) {
             if (u.hp > 0f) {
-                list.add(VisionSource(u.normX, u.normY, u.unitType.visionRadiusNorm))
+                list.add(VisionSource(u.normX, u.normY, u.unitType.visionRadiusNorm * visMult))
+            }
+        }
+        for (rs in radarSweeps) {
+            if (rs.secondsRemaining > 0f) {
+                list.add(VisionSource(rs.normX, rs.normY, rs.radiusNorm))
             }
         }
         return list
@@ -301,14 +332,24 @@ class AndroidGameViewModel(
         return wallet.upgrades.find { it.id == id }?.level ?: 1
     }
 
-    private fun damageMultiplier(wallet: CommanderWallet, districts: List<CityDistrict>): Float {
+    private fun damageMultiplier(
+        wallet: CommanderWallet,
+        districts: List<CityDistrict>,
+        completedTechs: Set<TechResearchId> = _uiState.value.completedTechs
+    ): Float {
         val base = 1f + (upgradeLevel(wallet, "turret_damage") - 1) * 0.15f
         val armoryBonus = if (districts.any { it.liberated && it.bonusType == DistrictBonusType.ARMORY_BUFF }) 1.20f else 1.0f
-        return base * armoryBonus
+        val techBonus = if (TechResearchId.INCENDIARY_ROUNDS in completedTechs) 1.25f else 1.0f
+        return base * armoryBonus * techBonus
     }
 
-    private fun troopHpMultiplier(wallet: CommanderWallet): Float {
-        return 1f + (upgradeLevel(wallet, "troop_training") - 1) * 0.18f
+    private fun troopHpMultiplier(
+        wallet: CommanderWallet,
+        completedTechs: Set<TechResearchId> = _uiState.value.completedTechs
+    ): Float {
+        val base = 1f + (upgradeLevel(wallet, "troop_training") - 1) * 0.18f
+        val armorBonus = if (TechResearchId.REACTIVE_ARMOR in completedTechs) 1.30f else 1.0f
+        return base * armorBonus
     }
 
     private fun troopSpeedMultiplier(wallet: CommanderWallet, districts: List<CityDistrict>): Float {
@@ -718,6 +759,17 @@ class AndroidGameViewModel(
                 unitSupplyUsed = supUsed,
                 unitSupplyCap = supCap,
                 hasTechLab = false,
+                productionQueue = emptyList(),
+                completedTechs = emptySet(),
+                activeResearch = null,
+                radarSweeps = emptyList(),
+                radarScanCooldownSec = 0f,
+                empPulseCooldownSec = 0f,
+                awaitingRadarScanTarget = false,
+                awaitingEmpTarget = false,
+                awaitingRallyBuildingId = null,
+                underAttackAlert = null,
+                showTechTreeSheet = false,
                 primaryHqHp = maxHp,
                 primaryHqMaxHp = maxHp,
                 waveNumber = 1,
@@ -814,7 +866,8 @@ class AndroidGameViewModel(
                 )
             },
             fogExploredMask = FogOfWarEngine.encodeExploredMask(state.fogGrid),
-            destroyedBaseIds = state.zombieBases.filter { it.destroyed }.map { it.id }
+            destroyedBaseIds = state.zombieBases.filter { it.destroyed }.map { it.id },
+            completedTechIds = state.completedTechs.map { it.name }
         )
     }
 
@@ -916,10 +969,11 @@ class AndroidGameViewModel(
         container.mapTileEngine.prefetchCitySectorTiles(sector, tileStyle)
         container.soundEngine.play(SfxCue.BUILD_PLACE, 0.55f)
 
+        val restoredTechs = snap.completedTechIds.mapNotNull { runCatching { TechResearchId.valueOf(it) }.getOrNull() }.toSet()
         val decodedFog = FogOfWarEngine.decodeExploredMask(snap.fogExploredMask)
         val restoredFog = FogOfWarEngine.recomputeVisibility(
             previousGrid = decodedFog,
-            sources = buildVisionSources(snap.primaryHqHp > 0f, restoredBuildings, restoredUnits)
+            sources = buildVisionSources(snap.primaryHqHp > 0f, restoredBuildings, restoredUnits, emptyList(), restoredTechs)
         )
         scoutedDistrictIds.clear()
         restoredDistricts.forEach { d ->
@@ -962,6 +1016,17 @@ class AndroidGameViewModel(
                 unitSupplyUsed = supUsed,
                 unitSupplyCap = supCap,
                 hasTechLab = restoredBuildings.any { b -> b.blueprint == DeployableBlueprint.TECH_LAB && b.buildProgress >= 1f },
+                productionQueue = emptyList(),
+                completedTechs = restoredTechs,
+                activeResearch = null,
+                radarSweeps = emptyList(),
+                radarScanCooldownSec = 0f,
+                empPulseCooldownSec = 0f,
+                awaitingRadarScanTarget = false,
+                awaitingEmpTarget = false,
+                awaitingRallyBuildingId = null,
+                underAttackAlert = null,
+                showTechTreeSheet = false,
                 primaryHqHp = snap.primaryHqHp,
                 primaryHqMaxHp = snap.primaryHqMaxHp,
                 waveNumber = snap.waveNumber,
@@ -993,10 +1058,13 @@ class AndroidGameViewModel(
         return true
     }
 
-    // Whole-city realistic street movement speeds (Recon Humvee stays fast for city scouting!)
+    // Whole-city realistic street movement speeds + specialist unit roles!
     private fun unitBaseStats(ut: TrainableUnitType): Array<Float> = when (ut) {
         TrainableUnitType.RIFLE_SOLDIER -> arrayOf(190f, 18f, 128f, 2.6f, 0.034f)
+        TrainableUnitType.COMBAT_ENGINEER -> arrayOf(155f, 10f, 105f, 2.0f, 0.036f)
         TrainableUnitType.RECON_HUMVEE -> arrayOf(175f, 16f, 138f, 3.2f, 0.062f)
+        TrainableUnitType.ROCKET_SQUAD -> arrayOf(185f, 38f, 158f, 0.85f, 0.030f)
+        TrainableUnitType.SNIPER_TEAM -> arrayOf(135f, 68f, 245f, 0.68f, 0.032f)
         TrainableUnitType.FLAME_SQUAD -> arrayOf(245f, 26f, 102f, 2.2f, 0.031f)
         TrainableUnitType.HEAVY_SIEGE_TANK -> arrayOf(495f, 58f, 168f, 1.25f, 0.026f)
     }
@@ -1057,6 +1125,131 @@ class AndroidGameViewModel(
     fun recenterCameraOnHq() {
         val sector = _uiState.value.activeSector ?: return
         _uiState.update { it.copy(camera = WorldCamera.forSector(sector)) }
+    }
+
+    fun setTechTreeVisible(visible: Boolean) {
+        _uiState.update { it.copy(showTechTreeSheet = visible) }
+    }
+
+    fun startTechResearch(tech: TechResearchId): Boolean {
+        val state = _uiState.value
+        if (!state.hasTechLab) {
+            postAlert("BUILD A TECH LAB FIRST TO RESEARCH TECHS")
+            return false
+        }
+        if (tech in state.completedTechs) {
+            postAlert("${tech.title.uppercase()} ALREADY RESEARCHED")
+            return false
+        }
+        if (state.activeResearch != null) {
+            postAlert("RESEARCH IN PROGRESS: ${state.activeResearch.tech.title.uppercase()}")
+            return false
+        }
+        if (state.scrap < tech.costScrap || state.fuel < tech.costFuel) {
+            postAlert("NEED ${tech.costScrap} SCRAP & ${tech.costFuel} FUEL")
+            container.soundEngine.play(SfxCue.ALERT_WARN, 0.4f)
+            return false
+        }
+        container.soundEngine.play(SfxCue.BUILD_PLACE, 0.55f)
+        _uiState.update {
+            it.copy(
+                scrap = it.scrap - tech.costScrap,
+                fuel = it.fuel - tech.costFuel,
+                activeResearch = ActiveTechResearch(tech, tech.researchTimeSec, tech.researchTimeSec),
+                showTechTreeSheet = false,
+                bannerAlert = "RESEARCHING ${tech.title.uppercase()} (${tech.researchTimeSec.toInt()}s)"
+            )
+        }
+        alertTimerSec = 3.0f
+        return true
+    }
+
+    fun toggleRadarScanMode() {
+        val state = _uiState.value
+        if (state.radarScanCooldownSec > 0f) {
+            postAlert("RADAR SCAN RECHARGING (${state.radarScanCooldownSec.roundToInt()}s)")
+            return
+        }
+        val arm = !state.awaitingRadarScanTarget
+        _uiState.update {
+            it.copy(
+                awaitingRadarScanTarget = arm,
+                awaitingEmpTarget = false,
+                awaitingRallyBuildingId = null,
+                bannerAlert = if (arm) "RADAR SWEEP ARMED · TAP ANYWHERE ON MAP TO REVEAL FOG" else null
+            )
+        }
+        alertTimerSec = if (arm) 4.0f else 0f
+    }
+
+    fun toggleEmpPulseMode() {
+        val state = _uiState.value
+        if (state.empPulseCooldownSec > 0f) {
+            postAlert("EMP SHOCKWAVE RECHARGING (${state.empPulseCooldownSec.roundToInt()}s)")
+            return
+        }
+        val arm = !state.awaitingEmpTarget
+        _uiState.update {
+            it.copy(
+                awaitingEmpTarget = arm,
+                awaitingRadarScanTarget = false,
+                awaitingRallyBuildingId = null,
+                bannerAlert = if (arm) "TACTICAL EMP ARMED · TAP HORDE TO STUN & DAMAGE" else null
+            )
+        }
+        alertTimerSec = if (arm) 4.0f else 0f
+    }
+
+    fun beginSettingBuildingRally(buildingId: Long) {
+        _uiState.update {
+            it.copy(
+                awaitingRallyBuildingId = buildingId,
+                awaitingRadarScanTarget = false,
+                awaitingEmpTarget = false,
+                bannerAlert = "TAP MAP TO SET BUILDING RALLY FLAG"
+            )
+        }
+        alertTimerSec = 4.0f
+    }
+
+    fun jumpToUnderAttack() {
+        val alert = _uiState.value.underAttackAlert ?: return
+        jumpCameraToWorldPoint(alert.normX, alert.normY)
+    }
+
+    fun centerOnSelectedUnits() {
+        val state = _uiState.value
+        val sector = state.activeSector ?: return
+        val sel = state.units.filter { it.selected && it.hp > 0f }
+        if (sel.isEmpty()) return
+        val ax = sel.map { it.normX }.average().toFloat()
+        val ay = sel.map { it.normY }.average().toFloat()
+        val nextCam = (state.camera ?: WorldCamera.forSector(sector)).focusOnWorldPoint(ax, ay, sector)
+        _uiState.update { it.copy(camera = nextCam) }
+    }
+
+    fun deselectAllUnits() {
+        _uiState.update { curr ->
+            curr.copy(units = curr.units.map { it.copy(selected = false) })
+        }
+    }
+
+    fun cancelQueuedUnit(unitType: TrainableUnitType): Boolean {
+        val state = _uiState.value
+        val idx = state.productionQueue.indexOfLast { it.unitType == unitType }
+        if (idx < 0) return false
+        val removed = state.productionQueue[idx]
+        val nextQueue = state.productionQueue.toMutableList().apply { removeAt(idx) }
+        _uiState.update {
+            it.copy(
+                scrap = it.scrap + removed.unitType.costScrap,
+                fuel = it.fuel + removed.unitType.costFuel,
+                productionQueue = nextQueue,
+                bannerAlert = "CANCELED ${removed.unitType.displayName.uppercase()} (REFUNDED)"
+            )
+        }
+        alertTimerSec = 1.8f
+        return true
     }
 
     fun setTouchActionMode(mode: AndroidTouchActionMode) {
@@ -1191,6 +1384,96 @@ class AndroidGameViewModel(
     ): Boolean {
         val state = _uiState.value
         val sector = state.activeSector ?: return false
+
+        // 0A. Armed Satellite Radar Sweep Ability (reveals huge Fog circle for 12s!)
+        if (state.awaitingRadarScanTarget) {
+            val cd = if (TechResearchId.ORBITAL_SAT_LINK in state.completedTechs) 17f else 28f
+            val sweep = RadarSweepPulse(
+                id = nextEntityId++,
+                normX = normX.coerceIn(0.05f, 0.95f),
+                normY = normY.coerceIn(0.05f, 0.95f),
+                radiusNorm = 0.22f,
+                secondsRemaining = 12f,
+                maxSeconds = 12f
+            )
+            val nextSweeps = state.radarSweeps + sweep
+            val fogRes = FogOfWarEngine.recomputeVisibility(
+                previousGrid = state.fogGrid,
+                sources = buildVisionSources(state.primaryHqHp > 0f, state.buildings, state.units, nextSweeps, state.completedTechs)
+            )
+            container.soundEngine.play(SfxCue.UNIT_ORDER, 0.7f)
+            _uiState.update {
+                it.copy(
+                    awaitingRadarScanTarget = false,
+                    radarScanCooldownSec = cd,
+                    radarSweeps = nextSweeps,
+                    fogGrid = fogRes.grid,
+                    fogRevision = it.fogRevision + 1,
+                    exploredPercent = fogRes.exploredPercent,
+                    explosions = (it.explosions + VisualExplosion(nextEntityId++, sweep.normX, sweep.normY, 0.20f, durationSec = 0.65f, colorArgb = 0xFF22D3EEL)).takeLast(45),
+                    bannerAlert = "SATELLITE RADAR SWEEP ACTIVE (12s)"
+                )
+            }
+            alertTimerSec = 2.8f
+            return true
+        }
+
+        // 0B. Armed Tactical EMP Shockwave Ability (AoE freeze + shock damage!)
+        if (state.awaitingEmpTarget) {
+            val empRadius = 0.075f
+            val empDmg = 95f * damageMultiplier(state.wallet, state.districts, state.completedTechs)
+            val salvageBoost = salvageMultiplier(state.wallet, state.districts)
+            var kills = 0
+            var stunCount = 0
+            var killScrap = 0
+            val surviving = state.zombies.mapNotNull { z ->
+                if (hypot(z.normX - normX, z.normY - normY) <= empRadius) {
+                    stunCount++
+                    val rem = z.hp - empDmg
+                    if (rem <= 0f) {
+                        kills++
+                        killScrap += (z.scrapReward * salvageBoost).roundToInt()
+                        null
+                    } else z.copy(hp = rem, slowTimer = max(z.slowTimer, 6.5f))
+                } else z
+            }
+            container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.75f)
+            _uiState.update {
+                it.copy(
+                    awaitingEmpTarget = false,
+                    empPulseCooldownSec = 45f,
+                    scrap = it.scrap + killScrap,
+                    screenShake = 0.55f,
+                    zombies = surviving,
+                    zombiesEliminated = it.zombiesEliminated + kills,
+                    explosions = (it.explosions + VisualExplosion(nextEntityId++, normX, normY, empRadius, durationSec = 0.55f, colorArgb = 0xFF38BDF8L)).takeLast(45),
+                    floatingPopups = (it.floatingPopups + FloatingPopup(nextEntityId++, normX, normY, "EMP STUN!", 0xFF38BDF8L)).takeLast(24),
+                    bannerAlert = "TACTICAL EMP: $stunCount STUNNED · $kills ELIMINATED"
+                )
+            }
+            alertTimerSec = 2.8f
+            return true
+        }
+
+        // 0C. Armed Per-Building Rally Flag Placement
+        val rallyBldId = state.awaitingRallyBuildingId
+        if (rallyBldId != null) {
+            val snap = container.roadPathfinder.projectPointToNearestRoad(normX, normY, sector.roads)
+            val (rx, ry) = destPoint(snap.x, snap.y, normX, normY, snap.distance)
+            val updatedBuildings = state.buildings.map { b ->
+                if (b.id == rallyBldId) b.copy(customRallyX = rx, customRallyY = ry) else b
+            }
+            container.soundEngine.play(SfxCue.UNIT_ORDER, 0.5f)
+            _uiState.update {
+                it.copy(
+                    buildings = updatedBuildings,
+                    awaitingRallyBuildingId = null,
+                    bannerAlert = "BUILDING RALLY FLAG SET"
+                )
+            }
+            alertTimerSec = 2.2f
+            return true
+        }
 
         // 1. Tapping a live Supply Drop or Survivor SOS beacon dispatches selected squads (or all if none selected)
         val tappedEvent = state.mapEvents.firstOrNull { ev ->
@@ -1499,12 +1782,15 @@ class AndroidGameViewModel(
 
         val placeX = check.snappedX ?: normX
         val placeY = check.snappedY ?: normY
+        val armorHpMult = if (TechResearchId.REACTIVE_ARMOR in state.completedTechs) 1.30f else 1.0f
         val newBuilding = DefenseBuilding(
             id = nextEntityId++,
             blueprint = bp,
             normX = placeX,
             normY = placeY,
-            roadAngleRad = check.snappedAngleRad
+            roadAngleRad = check.snappedAngleRad,
+            hp = bp.baseHp * armorHpMult,
+            maxHp = bp.baseHp * armorHpMult
         )
         val updatedBuildings = state.buildings + newBuilding
         val ctrl = container.roadPathfinder.calculateMapControlPercentage(updatedBuildings, state.primaryHqHp > 0f)
@@ -1661,11 +1947,10 @@ class AndroidGameViewModel(
 
     fun trainUnit(unitType: TrainableUnitType): Boolean {
         val state = _uiState.value
-        val sector = state.activeSector ?: return false
-        val producer = state.buildings.firstOrNull {
+        val producers = state.buildings.filter {
             it.blueprint == unitType.requiredBuilding && it.buildProgress >= 1f && it.hp > 0f
         }
-        if (producer == null) {
+        if (producers.isEmpty()) {
             postAlert("LOCKED — BUILD ${unitType.requiredBuilding.displayName.uppercase()} FIRST")
             return false
         }
@@ -1673,8 +1958,14 @@ class AndroidGameViewModel(
             postAlert("LOCKED — BUILD TECH LAB TO UNLOCK ${unitType.displayName.uppercase()}")
             return false
         }
-        if (state.unitSupplyUsed + unitType.supplyCost > state.unitSupplyCap) {
-            postAlert("SUPPLY CAP FULL (${state.unitSupplyUsed}/${state.unitSupplyCap}) · BUILD BARRACKS / HQ")
+        if (state.productionQueue.size >= 6) {
+            postAlert("PRODUCTION QUEUE FULL (MAX 6)")
+            container.soundEngine.play(SfxCue.ALERT_WARN, 0.35f)
+            return false
+        }
+        val effectiveUsedSupply = state.unitSupplyUsed + state.queuedSupplyTotal
+        if (effectiveUsedSupply + unitType.supplyCost > state.unitSupplyCap) {
+            postAlert("SUPPLY CAP FULL ($effectiveUsedSupply/${state.unitSupplyCap}) · BUILD BARRACKS / HQ")
             container.soundEngine.play(SfxCue.ALERT_WARN, 0.4f)
             return false
         }
@@ -1687,55 +1978,24 @@ class AndroidGameViewModel(
             return false
         }
 
-        val graph = ensureStreetGraph(sector)
-        val roadExit = container.roadPathfinder.projectPointToNearestRoad(producer.normX, producer.normY, sector.roads)
-        val streetPath = StreetGraphPathfinder.findStreetPath(
-            graph = graph,
-            startX = roadExit.x,
-            startY = roadExit.y,
-            targetX = state.rallyPointNormX,
-            targetY = state.rallyPointNormY
-        )
-        val dest = streetPath.lastOrNull()
-        val hpMult = troopHpMultiplier(state.wallet)
-        val dmgMult = damageMultiplier(state.wallet, state.districts)
-        val spdMult = troopSpeedMultiplier(state.wallet, state.districts)
-        val (baseHp, baseDmg, rangePx, fireRate, speed) = unitBaseStats(unitType)
-        val hp = baseHp * hpMult
-        val dmg = baseDmg * if (unitType == TrainableUnitType.RIFLE_SOLDIER) 1f else dmgMult
-
-        val created = MilitaryUnit(
+        // Load-balance across operational Barracks / Tank Plants
+        val producer = producers.minByOrNull { p -> state.productionQueue.count { it.producerBuildingId == p.id } }
+            ?: producers.first()
+        val item = ProductionQueueItem(
             id = nextEntityId++,
             unitType = unitType,
-            ownerBuildingId = producer.id,
-            selected = true,
-            normX = roadExit.x,
-            normY = roadExit.y,
-            rallyX = dest?.x ?: roadExit.x,
-            rallyY = dest?.y ?: roadExit.y,
-            roadPath = streetPath,
-            roadPathIndex = 0,
-            hp = hp,
-            maxHp = hp,
-            rangePx = rangePx,
-            damage = dmg,
-            fireRatePerSec = fireRate,
-            speedNormPerSec = speed * spdMult,
-            headingRad = atan2(roadExit.y - producer.normY, roadExit.x - producer.normX)
+            producerBuildingId = producer.id,
+            remainingSec = unitType.buildTimeSec,
+            totalSec = unitType.buildTimeSec
         )
-
-        val nextUnits = state.units + created
-        val (supUsed, supCap) = container.roadPathfinder.computeUnitSupply(state.buildings, nextUnits, state.districts)
-        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.5f)
-        alertTimerSec = 2.6f
+        container.soundEngine.play(SfxCue.UNIT_ORDER, 0.45f)
+        alertTimerSec = 2.0f
         _uiState.update {
             it.copy(
                 scrap = it.scrap - unitType.costScrap,
                 fuel = it.fuel - unitType.costFuel,
-                units = nextUnits,
-                unitSupplyUsed = supUsed,
-                unitSupplyCap = supCap,
-                bannerAlert = "${unitType.displayName.uppercase()} DEPLOYED ONTO STREET"
+                productionQueue = it.productionQueue + item,
+                bannerAlert = "TRAINING ${unitType.displayName.uppercase()} (${unitType.buildTimeSec}s)"
             )
         }
         return true
@@ -1925,6 +2185,46 @@ class AndroidGameViewModel(
         val unitsMutable = state.units.toMutableList()
         val districtsMutable = state.districts.toMutableList()
         val zombieBasesMutable = state.zombieBases.toMutableList()
+        val nextRadarSweeps = state.radarSweeps.mapNotNull { rs ->
+            val rem = rs.secondsRemaining - dt
+            if (rem <= 0f) null else rs.copy(secondsRemaining = rem)
+        }
+        val nextRadarCd = max(0f, state.radarScanCooldownSec - dt)
+        val nextEmpCd = max(0f, state.empPulseCooldownSec - dt)
+        var nextUnderAttack = state.underAttackAlert?.let { ua ->
+            val rem = ua.secondsRemaining - dt
+            if (rem <= 0f) null else ua.copy(secondsRemaining = rem)
+        }
+        fun reportUnderAttack(x: Float, y: Float, label: String) {
+            if (nextUnderAttack == null || nextUnderAttack!!.secondsRemaining < 5.2f) {
+                nextUnderAttack = UnderAttackAlert(x, y, label, 7f)
+            }
+        }
+        var nextCompletedTechs = state.completedTechs
+        var nextActiveResearch = state.activeResearch
+        if (nextActiveResearch != null) {
+            val rem = nextActiveResearch.remainingSec - dt
+            if (rem <= 0f) {
+                val finished = nextActiveResearch.tech
+                nextCompletedTechs = nextCompletedTechs + finished
+                nextActiveResearch = null
+                nextAlert = "RESEARCH COMPLETE: ${finished.title.uppercase()} (${finished.shortLabel})!"
+                alertTimerSec = 3.8f
+                container.soundEngine.play(SfxCue.BUILD_PLACE, 0.75f)
+                if (finished == TechResearchId.REACTIVE_ARMOR) {
+                    for (i in buildingsMutable.indices) {
+                        val b = buildingsMutable[i]
+                        buildingsMutable[i] = b.copy(maxHp = b.maxHp * 1.30f, hp = min(b.maxHp * 1.30f, b.hp * 1.30f))
+                    }
+                    for (i in unitsMutable.indices) {
+                        val u = unitsMutable[i]
+                        unitsMutable[i] = u.copy(maxHp = u.maxHp * 1.30f, hp = min(u.maxHp * 1.30f, u.hp * 1.30f))
+                    }
+                }
+            } else {
+                nextActiveResearch = nextActiveResearch.copy(remainingSec = rem)
+            }
+        }
         val eventsMutable = state.mapEvents.mapNotNull { ev ->
             val rem = ev.secondsRemaining - dt
             if (rem <= 0f) null else ev.copy(secondsRemaining = rem)
@@ -1980,7 +2280,7 @@ class AndroidGameViewModel(
         }
         val isNight = nextDayNight.phase == DayNightPhase.NIGHT
 
-        val dmgMult = damageMultiplier(state.wallet, districtsMutable)
+        val dmgMult = damageMultiplier(state.wallet, districtsMutable, nextCompletedTechs)
         val salvageMult = salvageMultiplier(state.wallet, districtsMutable)
         val fortLvl = upgradeLevel(state.wallet, "base_fortification")
         val hasFieldMedic = districtsMutable.any { it.liberated && it.bonusType == DistrictBonusType.FIELD_MEDIC }
@@ -2090,8 +2390,66 @@ class AndroidGameViewModel(
         val hasTechLab = buildingsMutable.any {
             it.blueprint == DeployableBlueprint.TECH_LAB && it.buildProgress >= 1f && it.hp > 0f
         }
-        val techFireBoost = if (hasTechLab) 1.15f else 1.0f
+        val techFireBoost = (if (hasTechLab) 1.15f else 1.0f) *
+            (if (TechResearchId.AUTO_RELOADERS in nextCompletedTechs) 1.22f else 1.0f)
         val effectiveFireMult = powerGrid.efficiencyMultiplier * techFireBoost
+        val trainSpeedMult = (if (powerGrid.isLowPower) 0.65f else 1.0f) *
+            (if (TechResearchId.AUTO_RELOADERS in nextCompletedTechs) 1.35f else 1.0f)
+
+        // 0B-2. Advance RTS Unit Production Queue (per producer building + auto-refund if producer lost!)
+        val nextQueue = mutableListOf<ProductionQueueItem>()
+        val activeProducerProgressed = mutableSetOf<Long>()
+        val hpMultNow = troopHpMultiplier(state.wallet, nextCompletedTechs)
+        val spdMultNow = troopSpeedMultiplier(state.wallet, districtsMutable)
+        for (qItem in state.productionQueue) {
+            val producer = buildingsMutable.firstOrNull { it.id == qItem.producerBuildingId && it.hp > 0f }
+            if (producer == null) {
+                scrapEarned += qItem.unitType.costScrap
+                fuelEarned += qItem.unitType.costFuel
+                continue
+            }
+            if (producer.id !in activeProducerProgressed) {
+                activeProducerProgressed.add(producer.id)
+                val rem = qItem.remainingSec - dt * trainSpeedMult
+                if (rem <= 0f) {
+                    val roadExit = container.roadPathfinder.projectPointToNearestRoad(producer.normX, producer.normY, sector.roads)
+                    val targetRallyX = producer.customRallyX ?: state.rallyPointNormX
+                    val targetRallyY = producer.customRallyY ?: state.rallyPointNormY
+                    val streetPath = StreetGraphPathfinder.findStreetPath(graph, roadExit.x, roadExit.y, targetRallyX, targetRallyY)
+                    val dest = streetPath.lastOrNull()
+                    val (baseHp, baseDmg, rangePx, fireRate, speed) = unitBaseStats(qItem.unitType)
+                    val uHp = baseHp * hpMultNow
+                    val uDmg = baseDmg * dmgMult
+                    unitsMutable.add(
+                        MilitaryUnit(
+                            id = nextEntityId++,
+                            unitType = qItem.unitType,
+                            ownerBuildingId = producer.id,
+                            selected = unitsMutable.none { it.selected },
+                            normX = roadExit.x,
+                            normY = roadExit.y,
+                            rallyX = dest?.x ?: targetRallyX,
+                            rallyY = dest?.y ?: targetRallyY,
+                            roadPath = streetPath,
+                            roadPathIndex = 0,
+                            hp = uHp,
+                            maxHp = uHp,
+                            rangePx = rangePx,
+                            damage = uDmg,
+                            fireRatePerSec = fireRate,
+                            speedNormPerSec = speed * spdMultNow,
+                            headingRad = atan2(roadExit.y - producer.normY, roadExit.x - producer.normX)
+                        )
+                    )
+                    addPopup(roadExit.x, roadExit.y, "${qItem.unitType.displayName.uppercase()} READY!", 0xFF34D399L)
+                    container.soundEngine.play(SfxCue.UNIT_ORDER, 0.55f)
+                } else {
+                    nextQueue.add(qItem.copy(remainingSec = rem))
+                }
+            } else {
+                nextQueue.add(qItem)
+            }
+        }
 
         // 0C. Passive Income
         var nodeScrapRate = 0f
@@ -2551,32 +2909,72 @@ class AndroidGameViewModel(
                 }
             }
 
+            // Combat Engineer Field Auto-Repair (repairs nearby damaged buildings, barricades, tanks & squads!)
+            if (u.unitType == TrainableUnitType.COMBAT_ENGINEER) {
+                val repairRange = 0.036f
+                val damagedBldIdx = buildingsMutable.indexOfFirst { b ->
+                    b.hp > 0f && b.buildProgress >= 1f && b.hp < b.maxHp && hypot(b.normX - nx, b.normY - ny) <= repairRange
+                }
+                if (damagedBldIdx >= 0) {
+                    val tb = buildingsMutable[damagedBldIdx]
+                    buildingsMutable[damagedBldIdx] = tb.copy(hp = min(tb.maxHp, tb.hp + 26f * dt))
+                    heading = atan2(tb.normY - ny, tb.normX - nx)
+                    if (cd <= 0f) {
+                        cd = 0.25f
+                        newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, tb.normX, tb.normY, durationSec = 0.22f, style = ProjectileStyle.REPAIR_BEAM))
+                    }
+                } else {
+                    val damagedAllyIdx = unitsMutable.indexOfFirst { ally ->
+                        ally.id != u.id && ally.hp > 0f && ally.hp < ally.maxHp && hypot(ally.normX - nx, ally.normY - ny) <= repairRange
+                    }
+                    if (damagedAllyIdx >= 0) {
+                        val ally = unitsMutable[damagedAllyIdx]
+                        unitsMutable[damagedAllyIdx] = ally.copy(hp = min(ally.maxHp, ally.hp + 24f * dt))
+                        heading = atan2(ally.normY - ny, ally.normX - nx)
+                        if (cd <= 0f) {
+                            cd = 0.25f
+                            newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, ally.normX, ally.normY, durationSec = 0.22f, style = ProjectileStyle.REPAIR_BEAM))
+                        }
+                    }
+                }
+            }
+
             if ((zIdx >= 0 || hiveIdx >= 0 || zBaseIdx >= 0) && cd <= 0f) {
                 val prevVet = u.veteranRank
                 val unitDmg = u.effectiveDamage()
                 cd = 1f / (u.fireRatePerSec * techFireBoost)
                 val style = when (u.unitType) {
                     TrainableUnitType.FLAME_SQUAD -> ProjectileStyle.FLAME_STREAM
-                    TrainableUnitType.HEAVY_SIEGE_TANK -> ProjectileStyle.MORTAR_SHELL
-                    TrainableUnitType.RIFLE_SOLDIER, TrainableUnitType.RECON_HUMVEE -> ProjectileStyle.BULLET
+                    TrainableUnitType.HEAVY_SIEGE_TANK, TrainableUnitType.ROCKET_SQUAD -> ProjectileStyle.MORTAR_SHELL
+                    TrainableUnitType.SNIPER_TEAM -> ProjectileStyle.RAIL_BEAM
+                    TrainableUnitType.RIFLE_SOLDIER, TrainableUnitType.RECON_HUMVEE, TrainableUnitType.COMBAT_ENGINEER -> ProjectileStyle.BULLET
                 }
 
                 if (zIdx >= 0) {
                     val target = zombiesMutable[zIdx]
+                    val counterMult = when {
+                        u.unitType == TrainableUnitType.SNIPER_TEAM &&
+                            (target.archetype == ZombieArchetype.SPITTER || target.archetype == ZombieArchetype.JUGGERNAUT || target.archetype == ZombieArchetype.SIEGE_TITAN) -> 2.0f
+                        u.unitType == TrainableUnitType.ROCKET_SQUAD &&
+                            (target.archetype == ZombieArchetype.JUGGERNAUT || target.archetype == ZombieArchetype.SIEGE_TITAN) -> 1.8f
+                        else -> 1.0f
+                    }
+                    val finalDmg = unitDmg * counterMult
                     heading = atan2(target.normY - ny, target.normX - nx)
-                    newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, target.normX, target.normY, durationSec = 0.14f, style = style))
+                    newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, target.normX, target.normY, durationSec = if (style == ProjectileStyle.MORTAR_SHELL) 0.20f else 0.14f, style = style))
                     val unitSplash = when (u.unitType) {
                         TrainableUnitType.FLAME_SQUAD -> 0.018f
+                        TrainableUnitType.ROCKET_SQUAD -> 0.016f
                         TrainableUnitType.HEAVY_SIEGE_TANK -> 0.012f
                         else -> 0f
                     }
                     if (unitSplash > 0f) {
                         newExplosions.add(VisualExplosion(nextEntityId++, target.normX, target.normY, unitSplash, durationSec = 0.28f, colorArgb = 0xFFF97316L))
-                        container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
+                        container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK || u.unitType == TrainableUnitType.ROCKET_SQUAD) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
                         for (kIdx in zombiesMutable.indices.reversed()) {
                             val zk = zombiesMutable[kIdx]
                             if (hypot(zk.normX - target.normX, zk.normY - target.normY) <= unitSplash) {
-                                val rem = zk.hp - unitDmg
+                                val rem = zk.hp - finalDmg
                                 if (rem <= 0f) {
                                     onZombieKilled(zk)
                                     curKills++
@@ -2587,7 +2985,7 @@ class AndroidGameViewModel(
                             }
                         }
                     } else {
-                        val rem = target.hp - unitDmg
+                        val rem = target.hp - finalDmg
                         if (rem <= 0f) {
                             onZombieKilled(target)
                             curKills++
@@ -2598,18 +2996,20 @@ class AndroidGameViewModel(
                     }
                 } else if (hiveIdx >= 0) {
                     val hive = districtsMutable[hiveIdx].hive
+                    val siegeMult = if (u.unitType == TrainableUnitType.ROCKET_SQUAD) 1.85f else 1.15f
                     heading = atan2(hive.normY - ny, hive.normX - nx)
                     newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, hive.normX, hive.normY, durationSec = 0.16f, style = style))
                     newExplosions.add(VisualExplosion(nextEntityId++, hive.normX, hive.normY, 0.025f, durationSec = 0.24f, colorArgb = 0xFFF97316L))
-                    container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
-                    damageHiveAtIndex(hiveIdx, unitDmg * 1.15f)
+                    container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK || u.unitType == TrainableUnitType.ROCKET_SQUAD) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
+                    damageHiveAtIndex(hiveIdx, unitDmg * siegeMult)
                 } else {
                     val zb = zombieBasesMutable[zBaseIdx]
+                    val siegeMult = if (u.unitType == TrainableUnitType.ROCKET_SQUAD) 1.85f else 1.15f
                     heading = atan2(zb.normY - ny, zb.normX - nx)
                     newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, zb.normX, zb.normY, durationSec = 0.16f, style = style))
                     newExplosions.add(VisualExplosion(nextEntityId++, zb.normX, zb.normY, 0.022f, durationSec = 0.24f, colorArgb = 0xFFF97316L))
-                    container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
-                    damageZombieBaseAtIndex(zBaseIdx, unitDmg * 1.15f)
+                    container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK || u.unitType == TrainableUnitType.ROCKET_SQUAD) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
+                    damageZombieBaseAtIndex(zBaseIdx, unitDmg * siegeMult)
                 }
 
                 val updatedUnitCheck = u.copy(kills = curKills)
@@ -2652,6 +3052,7 @@ class AndroidGameViewModel(
                     val bar = buildingsMutable[barIdx]
                     val nextHp = bar.hp - z.damage
                     buildingsMutable[barIdx] = bar.copy(hp = nextHp)
+                    reportUnderAttack(bar.normX, bar.normY, "ROADBLOCK HIT")
                     atkCd = 0.85f
                     if (z.archetype == ZombieArchetype.SIEGE_TITAN) nextShake = max(nextShake, 0.35f)
                     if (nextHp <= 0f) {
@@ -2671,6 +3072,7 @@ class AndroidGameViewModel(
                     val u = unitsMutable[uIdx]
                     val nextHp = u.hp - z.damage * 0.72f
                     unitsMutable[uIdx] = u.copy(hp = nextHp)
+                    reportUnderAttack(u.normX, u.normY, "SQUAD HIT")
                     atkCd = 0.85f
                     if (nextHp <= 0f) {
                         newExplosions.add(VisualExplosion(nextEntityId++, u.normX, u.normY, 0.035f, colorArgb = 0xFFEF4444L))
@@ -2707,6 +3109,7 @@ class AndroidGameViewModel(
                     val b = buildingsMutable[nearBldIdx]
                     val nextHp = b.hp - z.damage * 0.7f
                     buildingsMutable[nearBldIdx] = b.copy(hp = nextHp)
+                    reportUnderAttack(b.normX, b.normY, "BASE HIT")
                     atkCd = 0.9f
                     if (nextHp <= 0f) {
                         newExplosions.add(VisualExplosion(nextEntityId++, b.normX, b.normY, 0.055f, colorArgb = 0xFFEF4444L))
@@ -2731,6 +3134,7 @@ class AndroidGameViewModel(
 
             if (hypot(nx - 0.5f, ny - 0.5f) <= 0.014f) {
                 baseHp = max(0f, baseHp - z.damage)
+                reportUnderAttack(0.5f, 0.5f, "HQ HIT!")
                 nextShake = max(nextShake, 0.55f)
                 newExplosions.add(VisualExplosion(nextEntityId++, 0.5f, 0.5f, 0.045f, colorArgb = 0xFFEF4444L))
                 null
@@ -2753,7 +3157,7 @@ class AndroidGameViewModel(
             fogRecomputeTimerSec = 0.20f
             val fogRes = FogOfWarEngine.recomputeVisibility(
                 previousGrid = state.fogGrid,
-                sources = buildVisionSources(baseHp > 0f, survivingBuildings, survivingUnits)
+                sources = buildVisionSources(baseHp > 0f, survivingBuildings, survivingUnits, nextRadarSweeps, nextCompletedTechs)
             )
             nextFogGrid = fogRes.grid
             nextFogRev = state.fogRevision + 1
@@ -2900,6 +3304,13 @@ class AndroidGameViewModel(
                 unitSupplyUsed = supUsed,
                 unitSupplyCap = supCap,
                 hasTechLab = finalHasTechLab,
+                productionQueue = nextQueue,
+                completedTechs = nextCompletedTechs,
+                activeResearch = nextActiveResearch,
+                radarSweeps = nextRadarSweeps,
+                radarScanCooldownSec = nextRadarCd,
+                empPulseCooldownSec = nextEmpCd,
+                underAttackAlert = nextUnderAttack,
                 wallet = updatedWallet,
                 primaryHqHp = baseHp,
                 primaryHqCannonAngleRad = hqAngle,
