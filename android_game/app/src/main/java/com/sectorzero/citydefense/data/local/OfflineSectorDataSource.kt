@@ -42,7 +42,8 @@ class OfflineSectorDataSource(private val context: Context) {
         s.copy(
             zoom = 15.0,
             resourceNodes = nodeGenerator.generateResourceNodesForSector(s.id, s.roads),
-            districts = nodeGenerator.generateDistrictsForSector(s.id, s.roads)
+            districts = nodeGenerator.generateDistrictsForSector(s.id, s.roads),
+            zombieBases = nodeGenerator.generateZombieBasesForSector(s.id, s.roads)
         )
     }
 
@@ -305,7 +306,8 @@ class OfflineSectorDataSource(private val context: Context) {
             threatRating = "WHOLE CITY · ${tracedRoads.size} ARTERIAL HIGHWAYS",
             roads = tracedRoads,
             resourceNodes = nodeGenerator.generateResourceNodesForSector(sectorId, tracedRoads),
-            districts = nodeGenerator.generateDistrictsForSector(sectorId, tracedRoads)
+            districts = nodeGenerator.generateDistrictsForSector(sectorId, tracedRoads),
+            zombieBases = nodeGenerator.generateZombieBasesForSector(sectorId, tracedRoads)
         )
     }
 
@@ -398,20 +400,15 @@ class OfflineSectorDataSource(private val context: Context) {
         val waypoints = mutableListOf<GeoPoint>()
 
         for ((lat, lng) in gpsPoints) {
-            val nx = (0.5 + (lng - centerLng) / (2.0 * halfSpanLng)).coerceIn(0.03, 0.97).toFloat()
-            val ny = (0.5 - (lat - centerLat) / (2.0 * halfSpanLat)).coerceIn(0.03, 0.97).toFloat()
+            val nx = (0.5 + (lng - centerLng) / (2.0 * halfSpanLng)).coerceIn(0.02, 0.98).toFloat()
+            val ny = (0.5 - (lat - centerLat) / (2.0 * halfSpanLat)).coerceIn(0.02, 0.98).toFloat()
             val prev = waypoints.lastOrNull()
-            if (prev == null || hypot(nx - prev.x, ny - prev.y) >= 0.016f) {
+            if (prev == null || hypot(nx - prev.x, ny - prev.y) >= 0.0024f) {
                 waypoints.add(GeoPoint(nx, ny, lat, lng))
             }
         }
 
-        val last = waypoints.lastOrNull()
-        if (last == null || hypot(last.x - 0.5f, last.y - 0.5f) > 0.015f) {
-            waypoints.add(GeoPoint(0.5f, 0.5f, centerLat, centerLng))
-        }
-
-        return RealRoadCorridor(id = id, name = name, widthPx = 24f, waypoints = waypoints)
+        return RealRoadCorridor(id = id, name = name, widthPx = 22f, waypoints = waypoints)
     }
 
     private fun encodeSectorsJson(sectors: List<CitySector>): String {
@@ -500,7 +497,8 @@ class OfflineSectorDataSource(private val context: Context) {
                         threatRating = obj.optString("threatRating", "CACHED SECTOR"),
                         roads = roads,
                         resourceNodes = nodeGenerator.generateResourceNodesForSector(decodedId, roads),
-                        districts = nodeGenerator.generateDistrictsForSector(decodedId, roads)
+                        districts = nodeGenerator.generateDistrictsForSector(decodedId, roads),
+                        zombieBases = nodeGenerator.generateZombieBasesForSector(decodedId, roads)
                     )
                 )
             }

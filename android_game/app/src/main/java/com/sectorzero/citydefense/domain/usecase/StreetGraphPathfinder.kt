@@ -46,7 +46,7 @@ class StreetGraph(
  */
 object StreetGraphPathfinder {
 
-    private const val INTERSECTION_MERGE_DIST = 0.017f
+    private const val INTERSECTION_MERGE_DIST = 0.0045f
 
     fun buildGraph(roads: List<RealRoadCorridor>): StreetGraph {
         if (roads.isEmpty()) return StreetGraph(emptyList(), emptyList())
@@ -90,11 +90,11 @@ object StreetGraphPathfinder {
             }
         }
 
-        // 2. Connect nearby T-junctions / overpass neighbors (within 0.036f)
+        // 2. Connect nearby T-junctions / overpass neighbors (within 0.009f on whole-city scale)
         for (i in nodes.indices) {
             for (j in (i + 1) until nodes.size) {
                 val d = hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y)
-                if (d <= 0.036f) {
+                if (d <= 0.009f) {
                     addUndirectedEdge(i, j)
                 }
             }
@@ -206,7 +206,7 @@ object StreetGraphPathfinder {
                 if (activeBlockers.isNotEmpty()) {
                     val nextNode = graph.nodes[next]
                     val blocked = activeBlockers.any { b ->
-                        pointToSegmentDist(b.normX, b.normY, curNode.x, curNode.y, nextNode.x, nextNode.y) <= 0.032f
+                        pointToSegmentDist(b.normX, b.normY, curNode.x, curNode.y, nextNode.x, nextNode.y) <= 0.014f
                     }
                     if (blocked) {
                         stepCost += 0.60f // Strong incentive to flank 1-2 city blocks via open parallel streets!

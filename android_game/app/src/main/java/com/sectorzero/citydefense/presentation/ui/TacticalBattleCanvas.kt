@@ -46,6 +46,7 @@ import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawMilitar
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawPlacementGhost
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawPrimaryHqCitadel
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawResourceNode
+import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawZombieBase
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawZombieEntity
 import com.sectorzero.citydefense.presentation.ui.GameEntityRenderer.drawZombieHive
 import com.sectorzero.citydefense.presentation.viewmodel.AndroidGameUiState
@@ -266,24 +267,32 @@ fun TacticalBattleCanvas(
                 }
                 drawPath(
                     path = path,
-                    color = Color(0x52090D16),
-                    style = Stroke(width = 10f * scaleRef, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    color = Color(0x44090D16),
+                    style = Stroke(width = 7.5f * scaleRef, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
                 drawPath(
                     path = path,
-                    color = Color(0xB8F59E0B),
-                    style = Stroke(width = 1.8f * scaleRef, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = roadDash)
+                    color = Color(0xB0F59E0B),
+                    style = Stroke(width = 1.5f * scaleRef, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = roadDash)
                 )
             }
         }
 
-        // 2.2. Pulsing Organic Zombie Hives (only revealed once explored in Fog of War!)
+        // 2.2. Pulsing Organic District Zombie Hives (revealed once explored in Fog of War!)
         state.districts.forEach { d ->
             if (!d.liberated && !d.hive.destroyed &&
                 (!fogEnabled || FogOfWarEngine.isExplored(state.fogGrid, d.hive.normX, d.hive.normY))
             ) {
                 val (hx, hy) = bounds.worldToScreen(d.hive.normX, d.hive.normY)
                 drawZombieHive(hive = d.hive, hx = hx, hy = hy, scale = scaleRef, animTimeSec = animTimeSec)
+            }
+        }
+
+        // 2.3. Fortified Mid-Ring Zombie Outpost Bases (revealed once explored in Fog of War!)
+        state.zombieBases.forEach { zb ->
+            if (!zb.destroyed && (!fogEnabled || FogOfWarEngine.isExplored(state.fogGrid, zb.normX, zb.normY))) {
+                val (zbx, zby) = bounds.worldToScreen(zb.normX, zb.normY)
+                drawZombieBase(base = zb, bx = zbx, by = zby, scale = scaleRef, animTimeSec = animTimeSec)
             }
         }
 

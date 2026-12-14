@@ -46,6 +46,18 @@ data class ZombieHive(
     val destroyed: Boolean = false
 )
 
+data class ZombieOutpostBase(
+    val id: String,
+    val name: String,
+    val normX: Float,
+    val normY: Float,
+    val hp: Float,
+    val maxHp: Float,
+    val tier: Int = 1,
+    val spawnCooldownSec: Float = 16f,
+    val destroyed: Boolean = false
+)
+
 data class CityDistrict(
     val id: String,
     val name: String,
@@ -179,7 +191,8 @@ data class CitySector(
     val threatRating: String,
     val roads: List<RealRoadCorridor>,
     val resourceNodes: List<MapResourceNode> = emptyList(),
-    val districts: List<CityDistrict> = emptyList()
+    val districts: List<CityDistrict> = emptyList(),
+    val zombieBases: List<ZombieOutpostBase> = emptyList()
 ) {
     companion object {
         // Whole metropolitan city scale (~18.2 km x 18.2 km per city)

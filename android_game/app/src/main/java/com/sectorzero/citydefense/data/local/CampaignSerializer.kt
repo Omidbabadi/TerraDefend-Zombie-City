@@ -58,7 +58,8 @@ object CampaignSerializer {
             ).joinToString(FIELD_SEP)
         }
 
-        return listOf(header, bSection, uSection, dSection, clean(snapshot.fogExploredMask)).joinToString(SECTION_SEP)
+        val basesSection = snapshot.destroyedBaseIds.joinToString(ITEM_SEP) { clean(it) }
+        return listOf(header, bSection, uSection, dSection, clean(snapshot.fogExploredMask), basesSection).joinToString(SECTION_SEP)
     }
 
     fun decode(raw: String): ActiveCampaignSnapshot? {
@@ -141,7 +142,11 @@ object CampaignSerializer {
                 buildings = buildings,
                 units = units,
                 districts = districts,
-                fogExploredMask = sections.getOrNull(4).orEmpty()
+                fogExploredMask = sections.getOrNull(4).orEmpty(),
+                destroyedBaseIds = sections.getOrNull(5)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.split(ITEM_SEP)
+                    ?: emptyList()
             )
         }.getOrNull()
     }

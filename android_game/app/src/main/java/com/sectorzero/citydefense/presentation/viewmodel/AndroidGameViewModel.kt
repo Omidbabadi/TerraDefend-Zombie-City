@@ -42,6 +42,7 @@ import com.sectorzero.citydefense.domain.model.VisualProjectile
 import com.sectorzero.citydefense.domain.model.WorldCamera
 import com.sectorzero.citydefense.domain.model.ZombieArchetype
 import com.sectorzero.citydefense.domain.model.ZombieHostile
+import com.sectorzero.citydefense.domain.model.ZombieOutpostBase
 import com.sectorzero.citydefense.domain.model.defaultStoreSupplyPacks
 import com.sectorzero.citydefense.domain.usecase.FogOfWarEngine
 import com.sectorzero.citydefense.domain.usecase.StreetGraph
@@ -121,6 +122,7 @@ data class AndroidGameUiState(
     val squareHqZones: List<SquareTerritoryZone> = emptyList(),
     val resourceNodes: List<MapResourceNode> = emptyList(),
     val districts: List<CityDistrict> = emptyList(),
+    val zombieBases: List<ZombieOutpostBase> = emptyList(),
     val mapEvents: List<MapEventEntity> = emptyList(),
     val floatingPopups: List<FloatingPopup> = emptyList(),
     val buildings: List<DefenseBuilding> = emptyList(),
@@ -204,6 +206,11 @@ class AndroidGameViewModel(
                     } else {
                         active?.districts ?: emptyList()
                     }
+                    val baseZombiesOutposts = if (curr.zombieBases.isNotEmpty()) {
+                        curr.zombieBases
+                    } else {
+                        active?.zombieBases ?: emptyList()
+                    }
                     val evalNodes = container.roadPathfinder.evaluateResourceNodes(baseNodes, ctrl.squareHqZones, curr.buildings)
                     val power = container.roadPathfinder.computePowerGrid(curr.buildings, evalNodes, baseDistricts)
                     val (supUsed, supCap) = container.roadPathfinder.computeUnitSupply(curr.buildings, curr.units, baseDistricts)
@@ -214,6 +221,7 @@ class AndroidGameViewModel(
                         camera = cam,
                         resourceNodes = evalNodes,
                         districts = baseDistricts,
+                        zombieBases = baseZombiesOutposts,
                         powerGrid = power,
                         unitSupplyUsed = supUsed,
                         unitSupplyCap = supCap,
@@ -388,11 +396,34 @@ class AndroidGameViewModel(
             container.soundEngine.play(SfxCue.ALERT_WARN, 0.4f)
             return false
         }
-        // Prefer nearest scouted Hive first; if none scouted yet, scout toward nearest unknown district
+        // Prefer nearest scouted Zombie Base or District Hive first!
+        val liveBases = state.zombieBases.filter { !it.destroyed }
+        val scoutedBase = liveBases
+            .filter { FogOfWarEngine.isExplored(state.fogGrid, it.normX, it.normY) }
+            .minByOrNull { hypot(it.normX - 0.5f, it.normY - 0.5f) }
         val unliberated = state.districts.filter { !it.liberated && !it.hive.destroyed }
-        val targetDistrict = unliberated
+        val scoutedDistrict = unliberated
             .filter { FogOfWarEngine.isExplored(state.fogGrid, it.hive.normX, it.hive.normY) }
             .minByOrNull { hypot(it.hive.normX - 0.5f, it.hive.normY - 0.5f) }
+
+        val targetBase = scoutedBase ?: if (scoutedDistrict == null) liveBases.minByOrNull { hypot(it.normX - 0.5f, it.normY - 0.5f) } else null
+        if (targetBase != null && (scoutedDistrict == null || hypot(targetBase.normX - 0.5f, targetBase.normY - 0.5f) <= hypot(scoutedDistrict.hive.normX - 0.5f, scoutedDistrict.hive.normY - 0.5f))) {
+            _uiState.update { it.copy(squadStance = SquadStance.ATTACK_MOVE) }
+            val ordered = orderUnitsWithOrder(
+                normX = targetBase.normX,
+                normY = targetBase.normY,
+                orderType = UnitOrderType.FOCUS_TARGET,
+                focusHiveId = targetBase.id,
+                fallbackToAllIfNoneSelected = true
+            )
+            if (ordered) {
+                alertTimerSec = 3.2f
+                _uiState.update { it.copy(bannerAlert = "RAIDING ZOMBIE BASE: ${targetBase.name.uppercase()}") }
+            }
+            return ordered
+        }
+
+        val targetDistrict = scoutedDistrict
             ?: unliberated.minByOrNull { hypot(it.hive.normX - 0.5f, it.hive.normY - 0.5f) }
             ?: return false
 
@@ -619,6 +650,9 @@ class AndroidGameViewModel(
         val freshDistricts = sector?.let {
             container.roadPathfinder.generateDistrictsForSector(it.id, it.roads)
         } ?: emptyList()
+        val freshZombieBases = sector?.let {
+            container.roadPathfinder.generateZombieBasesForSector(it.id, it.roads)
+        } ?: emptyList()
         val evalNodes = container.roadPathfinder.evaluateResourceNodes(rawNodes, ctrl.squareHqZones, emptyList())
         val power = container.roadPathfinder.computePowerGrid(emptyList(), evalNodes, freshDistricts)
         val blendedPct = computeCityConquestPercent(ctrl.playerPercent, freshDistricts)
@@ -699,6 +733,7 @@ class AndroidGameViewModel(
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = evalNodes,
                 districts = freshDistricts,
+                zombieBases = freshZombieBases,
                 mapEvents = emptyList(),
                 floatingPopups = emptyList(),
                 buildings = emptyList(),
@@ -778,7 +813,8 @@ class AndroidGameViewModel(
                     hiveDestroyed = d.hive.destroyed
                 )
             },
-            fogExploredMask = FogOfWarEngine.encodeExploredMask(state.fogGrid)
+            fogExploredMask = FogOfWarEngine.encodeExploredMask(state.fogGrid),
+            destroyedBaseIds = state.zombieBases.filter { it.destroyed }.map { it.id }
         )
     }
 
@@ -892,6 +928,18 @@ class AndroidGameViewModel(
             }
         }
 
+        val destroyedSet = snap.destroyedBaseIds.toSet()
+        val restoredZombieBases = (sector.zombieBases.ifEmpty {
+            container.roadPathfinder.generateZombieBasesForSector(sector.id, sector.roads)
+        }).map { zb ->
+            if (zb.id in destroyedSet) zb.copy(hp = 0f, destroyed = true) else zb
+        }
+        restoredZombieBases.forEach { zb ->
+            if (zb.destroyed || FogOfWarEngine.isExplored(restoredFog.grid, zb.normX, zb.normY)) {
+                scoutedDistrictIds.add(zb.id)
+            }
+        }
+
         _uiState.update {
             it.copy(
                 phase = GameScreenPhase.PLAYING,
@@ -929,6 +977,7 @@ class AndroidGameViewModel(
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = evalNodes,
                 districts = restoredDistricts,
+                zombieBases = restoredZombieBases,
                 mapEvents = emptyList(),
                 floatingPopups = emptyList(),
                 buildings = restoredBuildings,
@@ -944,11 +993,12 @@ class AndroidGameViewModel(
         return true
     }
 
+    // Whole-city realistic street movement speeds (Recon Humvee stays fast for city scouting!)
     private fun unitBaseStats(ut: TrainableUnitType): Array<Float> = when (ut) {
-        TrainableUnitType.RIFLE_SOLDIER -> arrayOf(190f, 18f, 128f, 2.6f, 0.084f)
-        TrainableUnitType.RECON_HUMVEE -> arrayOf(175f, 16f, 138f, 3.2f, 0.140f)
-        TrainableUnitType.FLAME_SQUAD -> arrayOf(245f, 26f, 102f, 2.2f, 0.078f)
-        TrainableUnitType.HEAVY_SIEGE_TANK -> arrayOf(495f, 58f, 168f, 1.25f, 0.064f)
+        TrainableUnitType.RIFLE_SOLDIER -> arrayOf(190f, 18f, 128f, 2.6f, 0.034f)
+        TrainableUnitType.RECON_HUMVEE -> arrayOf(175f, 16f, 138f, 3.2f, 0.062f)
+        TrainableUnitType.FLAME_SQUAD -> arrayOf(245f, 26f, 102f, 2.2f, 0.031f)
+        TrainableUnitType.HEAVY_SIEGE_TANK -> arrayOf(495f, 58f, 168f, 1.25f, 0.026f)
     }
 
     fun prefetchActiveSectorOffline() {
@@ -1192,8 +1242,22 @@ class AndroidGameViewModel(
             return true
         }
 
-        // 3. In Unit Command mode, tap a discovered Hive or visible Zombie to FOCUS FIRE, or tap map to Move/A-Move/Patrol
+        // 3. In Unit Command mode, tap a discovered Zombie Base, Hive, or visible Zombie to FOCUS FIRE
         if (state.touchActionMode == AndroidTouchActionMode.MOVE_ARMY_ON_ROADS) {
+            val tappedZombieBase = state.zombieBases.firstOrNull { zb ->
+                !zb.destroyed &&
+                    FogOfWarEngine.isExplored(state.fogGrid, zb.normX, zb.normY) &&
+                    hypot((zb.normX - normX) * worldWidthPx, (zb.normY - normY) * worldHeightPx) <= 42f
+            }
+            if (tappedZombieBase != null) {
+                return orderUnitsWithOrder(
+                    normX = tappedZombieBase.normX,
+                    normY = tappedZombieBase.normY,
+                    orderType = UnitOrderType.FOCUS_TARGET,
+                    focusHiveId = tappedZombieBase.id,
+                    fallbackToAllIfNoneSelected = true
+                )
+            }
             val tappedHiveDistrict = state.districts.firstOrNull { d ->
                 !d.liberated && !d.hive.destroyed &&
                     FogOfWarEngine.isExplored(state.fogGrid, d.hive.normX, d.hive.normY) &&
@@ -1359,6 +1423,22 @@ class AndroidGameViewModel(
                     }
                 } else d
             }
+            val updatedZombieBases = state.zombieBases.map { zb ->
+                if (!zb.destroyed && hypot(zb.normX - normX, zb.normY - normY) <= blastNormRadius) {
+                    val remHp = zb.hp - bp.baseDamage * dmgBoost
+                    if (remHp <= 0f) {
+                        killScrap += 130
+                        bonusFuel += 30
+                        bonusGems += 10
+                        liberatedBanner = liberatedBanner ?: "ZOMBIE BASE CLEARED: ${zb.name.uppercase()} (+130S)"
+                        fxList.add(VisualExplosion(nextEntityId++, zb.normX, zb.normY, 0.06f, durationSec = 0.55f, colorArgb = 0xFF22C55EL))
+                        popList.add(FloatingPopup(nextEntityId++, zb.normX, zb.normY, "BASE CLEARED!", 0xFF22C55EL))
+                        zb.copy(hp = 0f, destroyed = true)
+                    } else {
+                        zb.copy(hp = remHp)
+                    }
+                } else zb
+            }
             if (killScrap > 0) {
                 popList.add(FloatingPopup(nextEntityId++, normX, normY, "+${killScrap}S", 0xFFF59E0BL))
             }
@@ -1374,6 +1454,7 @@ class AndroidGameViewModel(
                     screenShake = 1.0f,
                     zombies = surviving,
                     districts = updatedDistricts,
+                    zombieBases = updatedZombieBases,
                     explosions = (it.explosions + fxList).takeLast(45),
                     floatingPopups = (it.floatingPopups + popList).takeLast(24),
                     zombiesEliminated = it.zombiesEliminated + kills,
@@ -1843,6 +1924,7 @@ class AndroidGameViewModel(
         val buildingsMutable = state.buildings.toMutableList()
         val unitsMutable = state.units.toMutableList()
         val districtsMutable = state.districts.toMutableList()
+        val zombieBasesMutable = state.zombieBases.toMutableList()
         val eventsMutable = state.mapEvents.mapNotNull { ev ->
             val rem = ev.secondsRemaining - dt
             if (rem <= 0f) null else ev.copy(secondsRemaining = rem)
@@ -1980,7 +2062,7 @@ class AndroidGameViewModel(
                             rangePx = 128f,
                             damage = 18f,
                             fireRatePerSec = 2.6f,
-                            speedNormPerSec = 0.084f * troopSpeedMultiplier(state.wallet, districtsMutable)
+                            speedNormPerSec = 0.034f * troopSpeedMultiplier(state.wallet, districtsMutable)
                         )
                     )
                     addPopup(ev.normX, ev.normY, "SQUAD RESCUED!", 0xFF38BDF8L)
@@ -2048,12 +2130,13 @@ class AndroidGameViewModel(
                 ZombieArchetype.JUGGERNAUT -> 280f
                 ZombieArchetype.SIEGE_TITAN -> 740f
             } * waveProf.hpMultiplier
+            // Calibrated whole-city zombie movement speeds (menacing & tactical, not supersonic!)
             val zSpd = when (arch) {
-                ZombieArchetype.WALKER -> 0.056f
-                ZombieArchetype.RUNNER -> 0.098f
-                ZombieArchetype.SPITTER -> 0.050f
-                ZombieArchetype.JUGGERNAUT -> 0.036f
-                ZombieArchetype.SIEGE_TITAN -> 0.030f
+                ZombieArchetype.WALKER -> 0.014f
+                ZombieArchetype.RUNNER -> 0.025f
+                ZombieArchetype.SPITTER -> 0.013f
+                ZombieArchetype.JUGGERNAUT -> 0.0095f
+                ZombieArchetype.SIEGE_TITAN -> 0.0080f
             } * waveProf.speedMultiplier * speedBoost
             val zDmg = when (arch) {
                 ZombieArchetype.SIEGE_TITAN -> 52f
@@ -2141,6 +2224,42 @@ class AndroidGameViewModel(
                 districtsMutable[dIdx] = d.copy(hive = d.hive.copy(spawnCooldownSec = max(6f, 14f - d.hive.tier * 2f)))
             } else {
                 districtsMutable[dIdx] = d.copy(hive = d.hive.copy(spawnCooldownSec = nextCd))
+            }
+        }
+
+        // 1C. Mid-Ring Zombie Outpost Bases Spawn Raiding Parties on Nearby Streets
+        for (zbIdx in zombieBasesMutable.indices) {
+            val zb = zombieBasesMutable[zbIdx]
+            if (zb.destroyed) continue
+            val nextCd = zb.spawnCooldownSec - dt * (if (isNight) 1.6f else 0.9f)
+            if (nextCd <= 0f && zombiesMutable.size < 44 && sector.roads.isNotEmpty()) {
+                val proj = container.roadPathfinder.projectPointToNearestRoad(zb.normX, zb.normY, sector.roads)
+                val arch = if (zb.tier >= 2 && isNight) ZombieArchetype.RUNNER else ZombieArchetype.WALKER
+                zombiesMutable.add(createGraphZombie(arch, proj.x, proj.y, proj.roadIndex, waveProfile, nightSpeedBoost))
+                zombieBasesMutable[zbIdx] = zb.copy(spawnCooldownSec = max(12f, 24f - zb.tier * 3f))
+            } else {
+                zombieBasesMutable[zbIdx] = zb.copy(spawnCooldownSec = nextCd)
+            }
+        }
+
+        fun damageZombieBaseAtIndex(zbIdx: Int, amount: Float) {
+            val zb = zombieBasesMutable[zbIdx]
+            if (zb.destroyed) return
+            val remHp = zb.hp - amount
+            if (remHp <= 0f) {
+                zombieBasesMutable[zbIdx] = zb.copy(hp = 0f, destroyed = true)
+                scrapEarned += 130
+                fuelEarned += 30
+                gemsEarned += 10
+                bonusScoreThisTick += 250
+                nextShake = max(nextShake, 0.72f)
+                nextAlert = "ZOMBIE BASE DESTROYED: ${zb.name.uppercase()} (+130S +30F)"
+                alertTimerSec = 3.8f
+                addPopup(zb.normX, zb.normY, "BASE CLEARED! +130S", 0xFF22C55EL)
+                newExplosions.add(VisualExplosion(nextEntityId++, zb.normX, zb.normY, 0.065f, durationSec = 0.55f, colorArgb = 0xFF22C55EL))
+                container.soundEngine.play(SfxCue.MORTAR_BOOM, 0.8f)
+            } else {
+                zombieBasesMutable[zbIdx] = zb.copy(hp = remHp)
             }
         }
 
@@ -2245,8 +2364,13 @@ class AndroidGameViewModel(
                     !d.liberated && !d.hive.destroyed && hypot(d.hive.normX - b.normX, d.hive.normY - b.normY) <= rangeNorm
                 }
             } else -1
+            val zBaseIdx = if (targetIdx < 0 && hiveIdx < 0) {
+                zombieBasesMutable.indexOfFirst { zb ->
+                    !zb.destroyed && hypot(zb.normX - b.normX, zb.normY - b.normY) <= rangeNorm
+                }
+            } else -1
 
-            if ((targetIdx >= 0 || hiveIdx >= 0) && cd <= 0f) {
+            if ((targetIdx >= 0 || hiveIdx >= 0 || zBaseIdx >= 0) && cd <= 0f) {
                 val dealt = b.blueprint.baseDamage * (1f + (b.level - 1) * 0.25f) * dmgMult
                 val style = when (b.blueprint) {
                     DeployableBlueprint.RAIL_SNIPER_TOWER -> ProjectileStyle.RAIL_BEAM
@@ -2294,7 +2418,7 @@ class AndroidGameViewModel(
                         cooldown = 1f / (b.blueprint.fireRatePerSec * effectiveFireMult),
                         turretAngleRad = atan2(target.normY - b.normY, target.normX - b.normX)
                     )
-                } else {
+                } else if (hiveIdx >= 0) {
                     val hive = districtsMutable[hiveIdx].hive
                     newProjectiles.add(VisualProjectile(nextEntityId++, b.normX, b.normY, hive.normX, hive.normY, durationSec = 0.16f, style = style))
                     container.soundEngine.play(SfxCue.TURRET_SHOT, 0.35f)
@@ -2302,6 +2426,15 @@ class AndroidGameViewModel(
                     buildingsMutable[bIdx] = b.copy(
                         cooldown = 1f / (b.blueprint.fireRatePerSec * effectiveFireMult),
                         turretAngleRad = atan2(hive.normY - b.normY, hive.normX - b.normX)
+                    )
+                } else {
+                    val zb = zombieBasesMutable[zBaseIdx]
+                    newProjectiles.add(VisualProjectile(nextEntityId++, b.normX, b.normY, zb.normX, zb.normY, durationSec = 0.16f, style = style))
+                    container.soundEngine.play(SfxCue.TURRET_SHOT, 0.35f)
+                    damageZombieBaseAtIndex(zBaseIdx, dealt)
+                    buildingsMutable[bIdx] = b.copy(
+                        cooldown = 1f / (b.blueprint.fireRatePerSec * effectiveFireMult),
+                        turretAngleRad = atan2(zb.normY - b.normY, zb.normX - b.normX)
                     )
                 }
             } else {
@@ -2350,9 +2483,10 @@ class AndroidGameViewModel(
             var cd = max(0f, u.cooldown - dt)
             val unitRangeNorm = u.rangeNorm()
 
-            // Acquire target: honor explicit FOCUS_TARGET first, else nearest zombie/hive in weapon range
+            // Acquire target: honor explicit FOCUS_TARGET first, else nearest zombie/hive/base in weapon range
             var zIdx = -1
             var hiveIdx = -1
+            var zBaseIdx = -1
             if (curFocusZombie != null) {
                 val fz = zombiesMutable.indexOfFirst { it.id == curFocusZombie }
                 if (fz < 0) {
@@ -2363,22 +2497,30 @@ class AndroidGameViewModel(
             }
             if (zIdx < 0 && curFocusHive != null) {
                 val fh = districtsMutable.indexOfFirst { it.hive.id == curFocusHive && !it.liberated && !it.hive.destroyed }
-                if (fh < 0) {
+                val fb = if (fh < 0) zombieBasesMutable.indexOfFirst { it.id == curFocusHive && !it.destroyed } else -1
+                if (fh < 0 && fb < 0) {
                     curFocusHive = null
-                } else if (hypot(districtsMutable[fh].hive.normX - nx, districtsMutable[fh].hive.normY - ny) <= unitRangeNorm) {
+                } else if (fh >= 0 && hypot(districtsMutable[fh].hive.normX - nx, districtsMutable[fh].hive.normY - ny) <= unitRangeNorm) {
                     hiveIdx = fh
+                } else if (fb >= 0 && hypot(zombieBasesMutable[fb].normX - nx, zombieBasesMutable[fb].normY - ny) <= unitRangeNorm) {
+                    zBaseIdx = fb
                 }
             }
-            if (zIdx < 0 && hiveIdx < 0) {
+            if (zIdx < 0 && hiveIdx < 0 && zBaseIdx < 0) {
                 zIdx = zombiesMutable.indexOfFirst { z -> hypot(z.normX - nx, z.normY - ny) <= unitRangeNorm }
                 if (zIdx < 0) {
+                    zBaseIdx = zombieBasesMutable.indexOfFirst { zb ->
+                        !zb.destroyed && hypot(zb.normX - nx, zb.normY - ny) <= unitRangeNorm
+                    }
+                }
+                if (zIdx < 0 && zBaseIdx < 0) {
                     hiveIdx = districtsMutable.indexOfFirst { d ->
                         !d.liberated && !d.hive.destroyed && hypot(d.hive.normX - nx, d.hive.normY - ny) <= unitRangeNorm
                     }
                 }
             }
 
-            val inCombat = zIdx >= 0 || hiveIdx >= 0
+            val inCombat = zIdx >= 0 || hiveIdx >= 0 || zBaseIdx >= 0
             val shouldMarch = when (u.orderType) {
                 UnitOrderType.HOLD -> false
                 UnitOrderType.MOVE -> true
@@ -2409,7 +2551,7 @@ class AndroidGameViewModel(
                 }
             }
 
-            if ((zIdx >= 0 || hiveIdx >= 0) && cd <= 0f) {
+            if ((zIdx >= 0 || hiveIdx >= 0 || zBaseIdx >= 0) && cd <= 0f) {
                 val prevVet = u.veteranRank
                 val unitDmg = u.effectiveDamage()
                 cd = 1f / (u.fireRatePerSec * techFireBoost)
@@ -2454,13 +2596,20 @@ class AndroidGameViewModel(
                             zombiesMutable[zIdx] = target.copy(hp = rem)
                         }
                     }
-                } else {
+                } else if (hiveIdx >= 0) {
                     val hive = districtsMutable[hiveIdx].hive
                     heading = atan2(hive.normY - ny, hive.normX - nx)
                     newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, hive.normX, hive.normY, durationSec = 0.16f, style = style))
-                    newExplosions.add(VisualExplosion(nextEntityId++, hive.normX, hive.normY, 0.035f, durationSec = 0.24f, colorArgb = 0xFFF97316L))
+                    newExplosions.add(VisualExplosion(nextEntityId++, hive.normX, hive.normY, 0.025f, durationSec = 0.24f, colorArgb = 0xFFF97316L))
                     container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
                     damageHiveAtIndex(hiveIdx, unitDmg * 1.15f)
+                } else {
+                    val zb = zombieBasesMutable[zBaseIdx]
+                    heading = atan2(zb.normY - ny, zb.normX - nx)
+                    newProjectiles.add(VisualProjectile(nextEntityId++, nx, ny, zb.normX, zb.normY, durationSec = 0.16f, style = style))
+                    newExplosions.add(VisualExplosion(nextEntityId++, zb.normX, zb.normY, 0.022f, durationSec = 0.24f, colorArgb = 0xFFF97316L))
+                    container.soundEngine.play(if (u.unitType == TrainableUnitType.HEAVY_SIEGE_TANK) SfxCue.MORTAR_BOOM else SfxCue.TURRET_SHOT, 0.45f)
+                    damageZombieBaseAtIndex(zBaseIdx, unitDmg * 1.15f)
                 }
 
                 val updatedUnitCheck = u.copy(kills = curKills)
@@ -2621,6 +2770,20 @@ class AndroidGameViewModel(
                 }
             }
 
+            // Zombie Outpost Base discovery + 2-zombie defense ambush!
+            for (zb in zombieBasesMutable) {
+                if (!zb.destroyed && zb.id !in scoutedDistrictIds && FogOfWarEngine.isVisible(nextFogGrid, zb.normX, zb.normY)) {
+                    scoutedDistrictIds.add(zb.id)
+                    val snapZb = container.roadPathfinder.projectPointToNearestRoad(zb.normX, zb.normY, sector.roads)
+                    finalZombiesList.add(createGraphZombie(ZombieArchetype.RUNNER, snapZb.x, snapZb.y, snapZb.roadIndex, waveProf, 1.05f))
+                    finalZombiesList.add(createGraphZombie(ZombieArchetype.WALKER, snapZb.x, snapZb.y, snapZb.roadIndex, waveProf, 1.0f))
+                    nextAlert = "SPOTTED ZOMBIE BASE: ${zb.name.uppercase()}! TAP TO RAID!"
+                    alertTimerSec = 3.4f
+                    addPopup(zb.normX, zb.normY, "ZOMBIE BASE!", 0xFFEF4444L)
+                    container.soundEngine.play(SfxCue.ALERT_WARN, 0.6f)
+                }
+            }
+
             // District Hive discovery + Fog Ambush!
             val waveProf = container.waveScalingEngine.getWaveScaling(wave)
             for (d in districtsMutable) {
@@ -2751,6 +2914,7 @@ class AndroidGameViewModel(
                 squareHqZones = ctrl.squareHqZones,
                 resourceNodes = finalNodes,
                 districts = districtsMutable,
+                zombieBases = zombieBasesMutable,
                 mapEvents = eventsMutable,
                 floatingPopups = newPopups.takeLast(24),
                 buildings = survivingBuildings,

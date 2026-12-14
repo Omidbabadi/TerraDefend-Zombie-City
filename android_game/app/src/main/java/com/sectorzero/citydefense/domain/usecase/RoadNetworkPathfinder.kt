@@ -13,6 +13,7 @@ import com.sectorzero.citydefense.domain.model.RealRoadCorridor
 import com.sectorzero.citydefense.domain.model.ResourceNodeType
 import com.sectorzero.citydefense.domain.model.SquareTerritoryZone
 import com.sectorzero.citydefense.domain.model.ZombieHive
+import com.sectorzero.citydefense.domain.model.ZombieOutpostBase
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -292,6 +293,54 @@ class RoadNetworkPathfinder {
                     spawnCooldownSec = 10f + idx * 2.5f
                 ),
                 liberated = false
+            )
+        }
+    }
+
+    /**
+     * Generates 6 fortified mid-ring Zombie Outpost Bases scattered around the city so players
+     * encounter raidable enemy strongholds right beyond their starting perimeter while exploring.
+     */
+    fun generateZombieBasesForSector(
+        sectorId: String,
+        roads: List<RealRoadCorridor>
+    ): List<ZombieOutpostBase> {
+        data class BaseSpec(val name: String, val x: Float, val y: Float, val tier: Int, val hp: Float)
+        val specs = listOf(
+            BaseSpec("Infested Precinct", 0.38f, 0.39f, 1, 320f),
+            BaseSpec("Overrun Metro Hub", 0.62f, 0.40f, 1, 340f),
+            BaseSpec("Infected Mall Ruins", 0.36f, 0.61f, 1, 360f),
+            BaseSpec("Bio-Lab Outpost", 0.64f, 0.62f, 2, 420f),
+            BaseSpec("North Overpass Nest", 0.50f, 0.31f, 2, 440f),
+            BaseSpec("South Rail Stronghold", 0.50f, 0.69f, 2, 460f)
+        )
+        return specs.mapIndexed { idx, spec ->
+            var bx = spec.x
+            var by = spec.y
+            if (roads.isNotEmpty()) {
+                val proj = projectPointToNearestRoad(bx, by, roads)
+                if (proj.distance > 0.032f) {
+                    val t = ((proj.distance - 0.018f) / proj.distance).coerceIn(0f, 0.72f)
+                    bx = (bx + (proj.x - bx) * t).coerceIn(0.12f, 0.88f)
+                    by = (by + (proj.y - by) * t).coerceIn(0.12f, 0.88f)
+                } else if (proj.distance < 0.008f) {
+                    val dx = bx - proj.x
+                    val dy = by - proj.y
+                    val len = hypot(dx, dy).coerceAtLeast(0.001f)
+                    bx = (bx + (dx / len) * 0.012f).coerceIn(0.12f, 0.88f)
+                    by = (by + (dy / len) * 0.012f).coerceIn(0.12f, 0.88f)
+                }
+            }
+            ZombieOutpostBase(
+                id = "${sectorId}_zbase_$idx",
+                name = spec.name,
+                normX = bx,
+                normY = by,
+                hp = spec.hp,
+                maxHp = spec.hp,
+                tier = spec.tier,
+                spawnCooldownSec = 18f + idx * 3.5f,
+                destroyed = false
             )
         }
     }

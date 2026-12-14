@@ -130,6 +130,10 @@ class FogOfWarAndRtsControlTest {
         assertTrue(districts.any { it.name.contains("Tehranpars") })
         assertTrue(districts.any { it.name.contains("Azadi") })
 
+        val zombieBases = RoadNetworkPathfinder().generateZombieBasesForSector("tehran_city", emptyList())
+        assertEquals(6, zombieBases.size)
+        assertTrue(zombieBases.all { !it.destroyed && it.hp >= 300f })
+
         assertTrue(TrainableUnitType.RECON_HUMVEE.visionRadiusNorm > TrainableUnitType.RIFLE_SOLDIER.visionRadiusNorm)
 
         val unit = MilitaryUnit(

@@ -142,6 +142,15 @@ private fun TacticalMinimap(
                     }
                 }
             }
+            state.zombieBases.forEach { zb ->
+                if (!zb.destroyed && FogOfWarEngine.isExplored(state.fogGrid, zb.normX, zb.normY)) {
+                    drawRect(
+                        color = Color(0xFFEF4444),
+                        topLeft = Offset(zb.normX * mw - 2.2f, zb.normY * mh - 2.2f),
+                        size = Size(4.4f, 4.4f)
+                    )
+                }
+            }
 
             // Fog of War overlay directly on Minimap so unexplored sectors stay hidden until scouted!
             drawImage(
